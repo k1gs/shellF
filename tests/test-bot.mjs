@@ -10,6 +10,7 @@ let owner = 0
 const calls = [],
   saved = []
 const handle = botSession({
+  albumDelay: 10,
   call: async (method, body) => {
     calls.push({ method, body })
     return method === 'getFile' ? photo : { message_id: calls.length }
@@ -73,6 +74,42 @@ for (const username of ['sample', undefined]) {
   assert.equal(saved.at(-1).url, username ? 'https://t.me/sample/42' : '')
   assert.equal(saved.at(-1).state, 'Входящие')
 }
+const before = calls.length
+function part(id, caption = '', user = 7, group = 'arke') {
+  return handle(
+    message(user, '', {
+      message_id: id,
+      media_group_id: group,
+      caption,
+      photo: [{ file_size: 123, file_id: String(id) }],
+      forward_origin: { type: 'channel', chat: { username: 'sample' }, message_id: id }
+    })
+  )
+}
+await part(2)
+await part(3, 'Чужой текст', 8)
+await part(1, 'Arke — файловый менеджер')
+for (let i = 4; i <= 10; i++) await part(i)
+await new Promise((resolve) => setTimeout(resolve, 40))
+assert.deepEqual(
+  calls.slice(before).map((c) => c.method),
+  ['getFile', 'sendMessage']
+)
+assert.equal(calls[before].body.file_id, '1')
+await handle(button(7, calls.length, 'save'))
+assert.equal(saved.at(-1).postText, 'Arke — файловый менеджер')
+assert.equal(saved.at(-1).url, 'https://t.me/sample/1')
+const after = calls.length
+await part(11)
+await part(12, '', 7, 'other')
+await part(13, '', 7, 'other')
+await new Promise((resolve) => setTimeout(resolve, 40))
+assert.deepEqual(
+  calls.slice(after).map((c) => c.method),
+  ['getFile', 'sendMessage']
+)
+assert.equal(calls[after].body.file_id, '12')
+console.log('PASS Telegram album grouping, late delivery, sender isolation and caption selection')
 const db = new DatabaseSync(':memory:')
 const dir = 'data/test-' + randomUUID()
 mkdirSync(dir, { recursive: true })

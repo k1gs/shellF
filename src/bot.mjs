@@ -28,7 +28,31 @@ export function telegramApi(token, signal, request = fetch) {
   }
 }
 
-export function botSession({ call, owner, pair, processCard, save, active }) {
+export function botSession({ call, owner, pair, processCard, save, active, albumDelay = 1800 }) {
+  const albums = new Map()
+  const processed = new Set()
+  let queue = Promise.resolve()
+  function collect(m) {
+    const key = m.media_group_id
+    if (processed.has(key)) return
+    const group = albums.get(key) || { items: new Map() }
+    albums.set(key, group)
+    group.items.set(m.message_id, m)
+    clearTimeout(group.timer)
+    group.timer = setTimeout(() => {
+      albums.delete(key)
+      processed.add(key)
+      if (processed.size > 256) processed.delete(processed.values().next().value)
+      const items = [...group.items.values()].sort((a, b) => a.message_id - b.message_id)
+      const main = items.find((x) => x.caption?.trim()) || items[0]
+      const caption = [...new Set(items.map((x) => x.caption?.trim()).filter(Boolean))].join('\n\n')
+      const photo = main.photo || items.find((x) => x.photo)?.photo
+      // Serialize album analysis even when several albums arrive together.
+      queue = queue
+        .then(() => handle({ message: { ...main, caption, photo, media_group_id: undefined } }))
+        .catch(() => console.warn('Telegram album delivery failed'))
+    }, albumDelay)
+  }
   const drafts = new Map()
   const send = (chat_id, text, extra = {}) => call('sendMessage', { chat_id, text, ...extra })
   const summary = (d) =>
@@ -44,7 +68,8 @@ export function botSession({ call, owner, pair, processCard, save, active }) {
       .filter(Boolean)
       .join('\n')
       .slice(0, 3500)
-  return async (update) => {
+  return handle
+  async function handle(update) {
     const cb = update.callback_query,
       m = cb?.message || update.message
     const chat = m?.chat?.id
@@ -56,6 +81,7 @@ export function botSession({ call, owner, pair, processCard, save, active }) {
       return
     }
     if (chat !== owner()) return
+    if (!cb && m.media_group_id) return collect(m)
     if (text.startsWith('/start ')) return send(chat, 'Аккаунт уже привязан. /help')
     for (const [id, d] of drafts) if (d.expires < Date.now()) drafts.delete(id)
     if (cb) {
@@ -96,8 +122,12 @@ export function botSession({ call, owner, pair, processCard, save, active }) {
     if (drafts.size >= 20) return send(chat, 'Сохрани или отмени один из 20 черновиков.')
     try {
       const photo = m.photo?.filter((x) => x.file_size && x.file_size <= 1048000).at(-1)
-      if (m.photo && !photo) return send(chat, 'Пришли фото меньшего размера.')
-      const shot = photo ? await call('getFile', { file_id: photo.file_id }) : undefined
+      if (m.photo && !photo && !text) return send(chat, 'Пришли фото меньшего размера.')
+      const shot = photo
+        ? await call('getFile', { file_id: photo.file_id }).catch((error) => {
+            if (!text) throw error
+          })
+        : undefined
       if (!active()) return
       const origin = m.forward_origin
       const link =
