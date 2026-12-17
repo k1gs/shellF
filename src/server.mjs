@@ -133,15 +133,10 @@ function screenshot(value) {
   )
     fail('Нужен JPEG до 1 МБ')
   const bytes = Buffer.from(value.slice(23), 'base64')
-  if (
-    bytes.length < 32 ||
-    bytes[0] !== 255 ||
-    bytes[1] !== 216 ||
-    bytes.at(-2) !== 255 ||
-    bytes.at(-1) !== 217
-  )
+  const eoi = bytes.lastIndexOf(Buffer.from([255, 217]))
+  if (bytes.length < 32 || bytes[0] !== 255 || bytes[1] !== 216 || eoi < 30 || bytes.length - eoi > 64)
     fail('Некорректное изображение')
-  return bytes
+  return bytes.subarray(0, eoi + 2)
 }
 function ownShot(uid, id) {
   return sql(

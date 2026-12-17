@@ -180,6 +180,7 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
       return
     }
     if (chat !== owner()) return
+    if (!cb && m.via_bot) return
     if (!cb && m.media_group_id) return collect(m)
     if (text.startsWith('/start ')) return send(chat, 'Аккаунт уже привязан. /help')
     for (const [id, d] of drafts) if (d.expires < Date.now()) drafts.delete(id)
@@ -252,7 +253,14 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
         })
       }
       if (!['save', 'cancel'].includes(cb.data)) return
-      if (cb.data === 'save') save(draft)
+      if (cb.data === 'save') {
+        try {
+          save(draft)
+        } catch (err) {
+          console.warn('Telegram bot save failed:', err?.message || err)
+          return send(chat, 'Не удалось сохранить: ' + (err?.message || 'ошибка сервера'))
+        }
+      }
       drafts.delete(m.message_id)
       return call('editMessageText', {
         chat_id: chat,
@@ -327,6 +335,7 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
       if (!active()) return
       const d = {
         ...card,
+        id: undefined,
         title: card.title || text.slice(0, 120) || 'Скриншот',
         category: card.category || 'Ссылки',
         source: text,

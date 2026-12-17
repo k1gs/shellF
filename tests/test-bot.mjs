@@ -96,6 +96,9 @@ await handle(button(7, shelfMsg, 'browse:recent'))
 assert.match(calls.at(-1).body.text, /Зубная паста/)
 await handle(button(7, shelfMsg, 'browse:cat:6'))
 assert.match(calls.at(-1).body.text, /Товары/)
+const beforeVia = calls.length
+await handle(message(7, 'Зубная паста\nТовары · 399 ₸', { via_bot: { id: 99, is_bot: true } }))
+assert.equal(calls.length, beforeVia)
 for (const username of ['sample', undefined]) {
   const post = 'До $20 на регистрацию домена. Бонус действует первый месяц.'
   await handle(message(7, post, { forward_origin: { type: 'channel', chat: { username }, message_id: 42 } }))
