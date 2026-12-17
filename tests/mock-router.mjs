@@ -1,0 +1,31 @@
+import https from 'node:https'
+// Keep product-page fallback tests offline.
+https.get = () => {
+  throw Error('Offline test')
+}
+import assert from 'node:assert/strict'
+const fake = 'sk-or-v1-' + 'x'.repeat(64)
+globalThis.fetch = async (url, options) => {
+  assert.equal(options.redirect, 'error')
+  if (options.headers.Authorization !== 'Bearer ' + fake) return new Response(null, { status: 401 })
+  if (url === 'https://openrouter.ai/api/v1/key')
+    return Response.json({ data: { label: fake, free_model_daily_requests: { remaining: 41 } } })
+  assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
+  const { messages, model } = JSON.parse(options.body)
+  assert.equal(model, 'openrouter/free')
+  const input = messages[1].content
+  if (Array.isArray(input)) assert.match(input[1].image_url.url, /^data:image\/jpeg;base64,/)
+  return Response.json({
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            title: Array.isArray(input) ? 'Image' : 'Text',
+            category: 'Софт',
+            desc: 'Тест'
+          })
+        }
+      }
+    ]
+  })
+}

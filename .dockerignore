@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!src/
+!src/**
+!public/
+!public/**
+public/covers.png
+public/green.png
+public/hero.png

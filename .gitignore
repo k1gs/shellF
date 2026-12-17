@@ -1,0 +1,12 @@
+node_modules/
+data/
+.env
+.env.*
+!.env.example
+*.log
+*.sqlite*
+.shellf-master
+shellf-test.png
+coverage/
+.DS_Store
+local/

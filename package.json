@@ -1,0 +1,27 @@
+{
+  "name": "shellf",
+  "private": true,
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node tests/test-quality.mjs && node tests/test-recognize.mjs && node tests/test-paste.mjs && node tests/test-telegram.mjs && node tests/test-movie.mjs && node tests/test.mjs",
+    "test:pwa": "node tests/test-pwa.mjs",
+    "format": "prettier --write src tests scripts public"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/rus": "^1.0.0",
+    "htmlparser2": "^10.1.0",
+    "ipaddr.js": "^2.5.0",
+    "lucide": "^1.93.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.10.3"
+  }
+}
