@@ -914,6 +914,87 @@ img:not([hidden]) ~ svg {
   max-height: none;
   cursor: zoom-out;
 }
+.shotButtons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cropPanel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.cropStage {
+  position: relative;
+  align-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  user-select: none;
+  touch-action: none;
+  background: #000;
+}
+.cropStage img {
+  display: block;
+  max-height: 360px;
+  max-width: 100%;
+  border-radius: 0;
+  cursor: default;
+  pointer-events: none;
+}
+.cropBox {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--red);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.56);
+  cursor: move;
+  touch-action: none;
+}
+.cropHandle {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin: -11px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.cropHandle.nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+.cropHandle.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+.cropHandle.sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+.cropHandle.se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+}
+.cropTools,
+.cropActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cropTools button,
+.cropActions button {
+  flex: 1 1 auto;
+}
 .loadingShot .capture {
   opacity: 0.5;
 }
@@ -1459,8 +1540,22 @@ button[hidden] {
   }
   .capture button,
   .coverBar button,
+  .shotButtons button,
+  .cropTools button,
+  .cropActions button,
   .actions button {
     flex: 1 1 auto;
+  }
+  .cropTools button,
+  .cropActions button,
+  .shotButtons button {
+    min-height: 48px;
+    min-width: 48px;
+  }
+  .cropHandle {
+    width: 28px;
+    height: 28px;
+    margin: -14px;
   }
   .actions {
     flex-wrap: wrap;

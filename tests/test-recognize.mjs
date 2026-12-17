@@ -41,7 +41,13 @@ assert.equal(failed.diagnostics[0].issue, 'Исчерпан лимит токе�
 assert.equal(failed.diagnostics[1].issue, 'Пустой ответ')
 console.log('PASS structured cards, empty, malformed, length, nested errors, bounded retries')
 import { safeCover } from '../src/sources/covers.mjs'
-import { matchesProduct, productName, productCovers, imageHits } from '../src/sources/products.mjs'
+import {
+  matchesProduct,
+  productName,
+  productCovers,
+  imageHits,
+  simplifyProductQuery
+} from '../src/sources/products.mjs'
 const messy = 'Pico 4 Ultra MR смешанная реальность一体机'
 assert.equal(productName(messy), 'Pico 4 Ultra')
 assert.equal(productName('PICO 4 Ultra Enterprise'), 'PICO 4 Ultra Enterprise')
@@ -77,6 +83,30 @@ for (const title of [messy, 'Sony WH-1000XM5', 'Кофемолка ручная'
   assert.deepEqual(images, [[expected, src]])
 }
 assert.equal(safeCover('https://cdn.shopify.com/unrelated.png'), '')
+assert.equal(
+  simplifyProductQuery('Киссы KIX Aroma Sense для стирки с ароматом розового перец и тонка, 52 шт.'),
+  'kix aroma sense киссы стирки розового'
+)
+assert(matchesProduct('kix aroma sense стирки', 'Капсулы для стирки KIX Aroma Sense 52 шт', true))
+assert(!matchesProduct('kix aroma sense', 'Чехол для KIX Aroma Sense', true))
+const ozonQueries = []
+const ozonImages = []
+await productCovers(
+  'Киссы KIX Aroma Sense для стирки с ароматом розового перец и тонка, 52 шт.',
+  (label, url) => ozonImages.push([label, safeCover(url)]),
+  assert.fail,
+  async (q, relaxed) => {
+    ozonQueries.push([q, relaxed])
+    if (ozonQueries.length === 1) return []
+    return imageHits(
+      q,
+      '<img alt="Капсулы для стирки KIX Aroma Sense 52 шт" src="https://imgs.search.brave.com/kix">',
+      relaxed
+    )
+  }
+)
+assert.equal(ozonQueries.length, 2)
+assert.equal(ozonImages[0]?.[1], 'https://imgs.search.brave.com/kix')
 const product = (desc) => reply(JSON.stringify({ title: messy, category: 'Товары', desc }))
 const translated = await run(product('一体机'), product('Автономная гарнитура'))
 assert.equal(translated.card.title, 'Pico 4 Ultra')
