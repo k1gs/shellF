@@ -21,7 +21,7 @@ for (const address of ['10.0.0.1', '::ffff:127.0.0.1', '169.254.169.254', '::1',
     publicAddress(new URL('https://example.com'), async () => [{ address: '8.8.8.8' }, { address }])
   )
 }
-const app = readFileSync('public/js/editor.js', 'utf8')
+const app = readFileSync(new URL('../public/js/editor.js', import.meta.url), 'utf8')
 const handlers = {},
   nodes = {},
   requests = []
@@ -69,7 +69,10 @@ const ctx = {
   api: (route, body) => new Promise((resolve) => requests.push({ route, body, resolve }))
 }
 runInNewContext(
-  readFileSync('public/js/shot.js', 'utf8') + '\ncompressShot=async file=>file.name;\n' + app + '\nedit()',
+  readFileSync(new URL('../public/js/shot.js', import.meta.url), 'utf8') +
+    '\ncompressShot=async file=>file.name;\n' +
+    app +
+    '\nedit()',
   ctx
 )
 const tick = () => new Promise((r) => setImmediate(r))

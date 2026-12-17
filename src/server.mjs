@@ -10,13 +10,20 @@ import { covers, safeCover, imagePolicy } from './sources/covers.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+const rootDir = fileURLToPath(new URL('..', import.meta.url)),
+  publicDir = join(rootDir, 'public'),
+  resolveModule = createRequire(import.meta.url).resolve
 const env = process.env,
-  dir = env.DATA_DIR || 'data',
+  dir = env.DATA_DIR ? resolve(env.DATA_DIR) : join(rootDir, 'data'),
+  host = env.HOST || '127.0.0.1',
   port = Number(env.PORT || 4173)
 mkdirSync(dir, { recursive: true })
-const db = new DatabaseSync(dir + '/polka.sqlite')
+const db = new DatabaseSync(join(dir, 'polka.sqlite'))
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS router_secret(owner INTEGER PRIMARY KEY, sealed BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS shots(item INTEGER PRIMARY KEY, jpeg BLOB NOT NULL);
@@ -288,7 +295,7 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
         .find((x) => x.length > 45 && !x.startsWith('[')) || clean(post)
   let diagnostics
   if (ai && key && (desc || readme || image)) {
-    const version = env.PREVIEW === '1' ? statSync('src/core/recognize.mjs').mtimeMs : 0
+    const version = env.PREVIEW === '1' ? statSync(join(rootDir, 'src', 'core', 'recognize.mjs')).mtimeMs : 0
     const { recognize } = await import('./core/recognize.mjs?v=' + version)
     const result = await recognize({
       post: fromAddress
@@ -428,15 +435,17 @@ const bot = createBot({
   }
 })
 const ownerExists = () => !!sql('SELECT id FROM users LIMIT 1').get()
-const ocrFiles = new Map([
-  ['/ocr/tesseract.js', 'tesseract.js/dist/tesseract.min.js'],
-  ['/ocr/worker.js', 'tesseract.js/dist/worker.min.js'],
-  ['/ocr/core.wasm.js', 'tesseract.js-core/tesseract-core-lstm.wasm.js'],
-  ...['eng', 'rus'].map((lang) => [
-    '/ocr/' + lang + '.traineddata.gz',
-    '@tesseract.js-data/' + lang + '/4.0.0_best_int/' + lang + '.traineddata.gz'
-  ])
-])
+const ocrFiles = new Map(
+  [
+    ['/ocr/tesseract.js', 'tesseract.js/dist/tesseract.min.js'],
+    ['/ocr/worker.js', 'tesseract.js/dist/worker.min.js'],
+    ['/ocr/core.wasm.js', 'tesseract.js-core/tesseract-core-lstm.wasm.js'],
+    ...['eng', 'rus'].map((lang) => [
+      '/ocr/' + lang + '.traineddata.gz',
+      '@tesseract.js-data/' + lang + '/4.0.0_best_int/' + lang + '.traineddata.gz'
+    ])
+  ].map(([route, pkgPath]) => [route, resolveModule(pkgPath)])
+)
 const files = new Map()
 for (const f of [
   'app.webmanifest',
@@ -460,7 +469,7 @@ for (const f of [
   'js/bot.js',
   'js/events.js'
 ])
-  files.set('/' + f, readFileSync('public/' + f))
+  files.set('/' + f, readFileSync(join(publicDir, f)))
 createServer(async (req, res) => {
   const send = (data) => res.end(JSON.stringify(data))
   res.setHeader('Referrer-Policy', 'no-referrer')
@@ -495,7 +504,7 @@ createServer(async (req, res) => {
         )
       res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : 'application/octet-stream')
       res.setHeader('Cache-Control', 'private,max-age=86400')
-      return res.end(readFileSync('node_modules/' + ocrFiles.get(path)))
+      return res.end(readFileSync(ocrFiles.get(path)))
     }
     if (req.method === 'GET') {
       const f = path === '/' ? '/index.html' : path
@@ -514,7 +523,9 @@ createServer(async (req, res) => {
       )
       res.setHeader('Cache-Control', /\.(html|css|js)$/.test(f) ? 'no-cache' : 'private,max-age=3600')
       return res.end(
-        env.PREVIEW === '1' && /\.(html|css|js)$/.test(f) ? readFileSync('public' + f) : files.get(f)
+        env.PREVIEW === '1' && /\.(html|css|js)$/.test(f)
+          ? readFileSync(join(publicDir, f.slice(1)))
+          : files.get(f)
       )
     }
     if (path === '/share' && req.method === 'POST') {
@@ -659,4 +670,4 @@ createServer(async (req, res) => {
     res.statusCode = e.status || 500
     send({ error: e.status ? e.message : 'Не удалось выполнить запрос' })
   }
-}).listen(port, env.HOST || '127.0.0.1', () => console.log('shellF http://127.0.0.1:' + port))
+}).listen(port, host, () => console.log('shellF http://' + host + ':' + port))

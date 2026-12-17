@@ -20,6 +20,6 @@ const data = await Promise.all(
 )
 if (data.every(Boolean))
   (await import('node:fs')).writeFileSync(
-    'public/js/demo.js',
+    new URL('../public/js/demo.js', import.meta.url),
     'const demoCovers=' + JSON.stringify(data, null, 2)
   )

@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      - "127.0.0.1:${SHELLF_PORT:-4190}:4190"
+      - "${SHELLF_HOST:-127.0.0.1}:${SHELLF_PORT:-4190}:4190"
     environment:
       SECURE_COOKIE: "${SECURE_COOKIE:-1}"
     volumes:

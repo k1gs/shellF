@@ -2,13 +2,30 @@ import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
-const server = spawn(process.execPath, ['--import', './tests/mock-router.mjs', 'src/server.mjs'], {
-  env: { ...process.env, PORT: '4197', DATA_DIR: 'data/test-' + crypto.randomUUID(), OPENROUTER_API_KEY: '' }
-})
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+const rootDir = fileURLToPath(new URL('..', import.meta.url))
+const dir = mkdtempSync(join(tmpdir(), 'shellf-pwa-'))
+const server = spawn(
+  process.execPath,
+  [
+    '--import',
+    pathToFileURL(join(rootDir, 'tests', 'mock-router.mjs')).href,
+    join(rootDir, 'src', 'server.mjs')
+  ],
+  {
+    env: { ...process.env, PORT: '4197', HOST: '127.0.0.1', DATA_DIR: dir, OPENROUTER_API_KEY: '' }
+  }
+)
 let browser
 try {
   await once(server.stdout, 'data')
-  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  const launch = process.env.BROWSER_EXECUTABLE
+    ? { executablePath: process.env.BROWSER_EXECUTABLE, headless: true }
+    : { channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge', headless: true }
+  browser = await chromium.launch(launch)
   const page = await browser.newPage({ viewport: { width: 390, height: 820 } })
   page.setDefaultTimeout(6000)
   page.on('pageerror', (e) => console.log(e.message))
@@ -104,7 +121,9 @@ try {
   await page.click('aside [data-a="nav:15"]')
   await page.waitForSelector('#botPanel input[type=password]')
   await page.click('[data-a=checkKey]')
-  await page.waitForFunction(()=>document.querySelector('#routerStatus').textContent.includes('Ключ действует'))
+  await page.waitForFunction(() =>
+    document.querySelector('#routerStatus').textContent.includes('Ключ действует')
+  )
   console.log('PASS Telegram settings and independent OpenRouter controls')
   await share('telegram')
   await page.waitForFunction(() => document.querySelector('[name=title]')?.value === 'Text')
@@ -164,5 +183,8 @@ try {
   console.log('PASS catalog cover, description, year and deduplicated source after save')
 } finally {
   await browser?.close()
+  const done = once(server, 'exit')
   server.kill()
+  await done
+  rmSync(dir, { recursive: true, force: true })
 }

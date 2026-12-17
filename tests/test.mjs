@@ -2,7 +2,12 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-const dir = 'data/test-' + randomUUID()
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+const rootDir = fileURLToPath(new URL('..', import.meta.url))
+const dir = mkdtempSync(join(tmpdir(), 'shellf-test-'))
 let server
 async function restart() {
   if (server) {
@@ -10,17 +15,25 @@ async function restart() {
     server.kill()
     await done
   }
-  server = spawn(process.execPath, ['--import', './tests/mock-router.mjs', 'src/server.mjs'], {
-    env: {
-      ...process.env,
-      PORT: '4198',
-      HOST: '127.0.0.1',
-      DATA_DIR: dir,
-      OPENROUTER_API_KEY: '',
-      PREVIEW: '0'
-    },
-    stdio: ['ignore', 'pipe', 'inherit']
-  })
+  server = spawn(
+    process.execPath,
+    [
+      '--import',
+      pathToFileURL(join(rootDir, 'tests', 'mock-router.mjs')).href,
+      join(rootDir, 'src', 'server.mjs')
+    ],
+    {
+      env: {
+        ...process.env,
+        PORT: '4198',
+        HOST: '127.0.0.1',
+        DATA_DIR: dir,
+        OPENROUTER_API_KEY: '',
+        PREVIEW: '0'
+      },
+      stdio: ['ignore', 'pipe', 'inherit']
+    }
+  )
   const [line] = await once(server.stdout, 'data')
   assert.match(String(line), /shellF/)
 }
@@ -131,5 +144,10 @@ try {
   assert.equal((await call('state', {}, second)).items.length, 0)
   console.log('PASS registration, invitations, isolation, notes, screenshots, logout, login, delete')
 } finally {
-  server.kill()
+  if (server) {
+    const done = once(server, 'exit')
+    server.kill()
+    await done
+  }
+  rmSync(dir, { recursive: true, force: true })
 }
