@@ -14,6 +14,8 @@ const hosts = [
   'shared.fastly.steamstatic.com',
   'covers.openlibrary.org',
   'avatars.githubusercontent.com',
+  'opengraph.githubassets.com',
+  'repository-images.githubusercontent.com',
   '*.mzstatic.com',
   '*.telesco.pe',
   '*.cdn-telegram.org'
@@ -70,12 +72,35 @@ async function json(url) {
   if (!r.ok) throw Error('catalog')
   return r.json()
 }
+async function githubPreview(repo) {
+  try {
+    const res = await fetch('https://github.com/' + repo, {
+      headers: { Accept: 'text/html', 'User-Agent': 'shellF/1.0' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(4000)
+    })
+    if (!res.ok) return ''
+    let html = ''
+    const decoder = new TextDecoder()
+    for await (const chunk of res.body) {
+      html += decoder.decode(chunk, { stream: true })
+      if (html.length >= 32000 || html.includes('</head>')) break
+    }
+    const m = html.match(
+      /<meta[^>]+property=["']og:image["'][^>]+content=["'](https:\/\/(?:repository-images\.githubusercontent\.com|opengraph\.githubassets\.com)\/[^"']+)["']/i
+    )
+    return m ? safeCover(m[1]) : ''
+  } catch {
+    return ''
+  }
+}
 export async function covers({ title, category, source }) {
   let query = String(title || '')
     .trim()
     .slice(0, 150)
   const text = String(source || '') + ' ' + query
-  const gh = text.match(/(?:^|\s|\()(?:https?:\/\/)?github\.com\/([\w.-]+)\/[\w.-]+/i)
+  const gh = text.match(/(?:^|\s|\()(?:https?:\/\/)?github\.com\/([\w.-]+)\/([\w.-]+)/i)
+  const ghRepo = gh && gh[1] + '/' + gh[2].replace(/[.,]+$/, '').replace(/\.git$/i, '')
   const steam = text.match(/store\.steampowered\.com\/app\/(\d+)/i)
   async function steamArt(id) {
     try {
@@ -95,8 +120,12 @@ export async function covers({ title, category, source }) {
     await productCovers(query, add, json)
     return result.slice(0, 5)
   }
-  if (gh) add(gh[1], 'https://avatars.githubusercontent.com/' + gh[1] + '?s=160', 'GitHub · автор')
-  else if (steam) await steamArt(steam[1])
+  if (ghRepo) {
+    const og = await githubPreview(ghRepo)
+    if (og) add(ghRepo, og, 'GitHub · превью')
+    else add(ghRepo, 'https://opengraph.githubassets.com/1/' + ghRepo, 'GitHub · превью')
+    add(gh[1], 'https://avatars.githubusercontent.com/' + gh[1] + '?s=160', 'GitHub · автор')
+  } else if (steam) await steamArt(steam[1])
   else if (query && !/^https?:/i.test(query)) {
     const q = encodeURIComponent(query)
     if (['Аниме', 'Манга'].includes(category)) {

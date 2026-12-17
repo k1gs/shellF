@@ -196,8 +196,9 @@ async function load() {
         }
       }
       if (it.url?.startsWith('https://github.com/') && it.cover === undefined) {
-        it.cover = 'https://avatars.githubusercontent.com/' + it.url.split('/')[3] + '?s=160'
-        it.provider = 'GitHub · автор'
+        const repoPath = it.url.slice(19).split('/').slice(0, 2).join('/')
+        it.cover = 'https://opengraph.githubassets.com/1/' + repoPath
+        it.provider = 'GitHub · превью'
       }
     }
   draw()

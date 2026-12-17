@@ -451,14 +451,22 @@ const bot = createBot({
     const ai = !!currentKey(botOwner)
     if (!source && !ai) return { status: 'Без ИИ · укажи название ответом на карточку' }
     const card = await enrich(await analyze({ source, shot, ai }, botOwner))
-    if (!card.preview && card.title && ['Игры', 'Товары'].includes(card.category)) {
+    const ghSource = card.repository || card.url || source
+    if (
+      !card.preview &&
+      card.title &&
+      (['Игры', 'Товары'].includes(card.category) || /github\.com\/[\w.-]+\/[\w.-]+/i.test(ghSource))
+    ) {
       const list = await covers({
         title: card.coverQuery || card.title,
         category: card.category,
-        source
+        source: ghSource
       }).catch(() => [])
       const choice = list.find(
-        (c) => card.category === 'Товары' || c.name.toLowerCase() === card.title.toLowerCase()
+        (c) =>
+          card.category === 'Товары' ||
+          c.provider.startsWith('GitHub') ||
+          c.name.toLowerCase() === card.title.toLowerCase()
       )
       if (choice) {
         card.preview = choice.src

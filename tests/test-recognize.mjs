@@ -83,6 +83,14 @@ for (const title of [messy, 'Sony WH-1000XM5', 'Кофемолка ручная'
   assert.deepEqual(images, [[expected, src]])
 }
 assert.equal(safeCover('https://cdn.shopify.com/unrelated.png'), '')
+assert.equal(
+  safeCover('https://opengraph.githubassets.com/1/k1gs/shellF'),
+  'https://opengraph.githubassets.com/1/k1gs/shellF'
+)
+assert.equal(
+  safeCover('https://repository-images.githubusercontent.com/12345/abcdef'),
+  'https://repository-images.githubusercontent.com/12345/abcdef'
+)
 assert(!matchesGame('Alan Wake 2', 'Beat Saber - Monstercat Mixtape 2 - Alan Walker - "Wake Up"'))
 assert(matchesGame('Alan Wake 2', 'Alan Wake II'))
 assert(matchesGame('Elden Ring', 'ELDEN RING'))
