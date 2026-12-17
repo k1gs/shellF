@@ -22,7 +22,7 @@ document.onclick = async (e) => {
     if (!e.target.closest('aside')) document.body.classList.remove('open')
     return
   }
-  const [a, id] = target.dataset.a.split(':'),
+  const [a, id, extra] = target.dataset.a.split(':'),
     it = items.find((x) => x.id === +id)
   try {
     switch (a) {
@@ -37,9 +37,22 @@ document.onclick = async (e) => {
       case 'nav':
         page = +id
         query = ''
+        stateFilter = ''
+        sortMode = 'newest'
         document.body.classList.remove('open')
         draw()
         scrollTo(0, 0)
+        break
+      case 'sfilter':
+        stateFilter = id || ''
+        render()
+        break
+      case 'setstate':
+        if (it && extra && it.state !== extra) {
+          await save({ ...it, state: extra })
+          viewItem(items.find((x) => x.id === it.id))
+          toast('Статус: ' + extra)
+        }
         break
       case 'tag':
         box.close()

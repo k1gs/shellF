@@ -2,6 +2,59 @@ const filter = (i) =>
   items.filter((it) =>
     i === 1 ? it.state === states[3] : i === 2 ? it.fav : i <= 3 || it.category === menu[i]
   )
+let stateFilter = '',
+  sortMode = 'newest'
+function parsePrice(text) {
+  const m = String(text || '')
+    .replace(/[\s\u00a0\u202f]/g, '')
+    .match(/\d+(?:[.,]\d+)?/)
+  return m ? Number(m[0].replace(',', '.')) : NaN
+}
+function applyView(list) {
+  const filtered = stateFilter && page !== 1 ? list.filter((it) => it.state === stateFilter) : [...list]
+  if (sortMode === 'oldest') return filtered.reverse()
+  if (sortMode === 'title') return filtered.sort((a, b) => a.title.localeCompare(b.title, 'ru'))
+  if (sortMode === 'price-asc' || sortMode === 'price-desc') {
+    const dir = sortMode === 'price-asc' ? 1 : -1
+    return filtered.sort((a, b) => {
+      const pa = parsePrice(a.price),
+        pb = parsePrice(b.price)
+      if (Number.isNaN(pa) && Number.isNaN(pb)) return 0
+      if (Number.isNaN(pa)) return 1
+      if (Number.isNaN(pb)) return -1
+      return (pa - pb) * dir
+    })
+  }
+  return filtered
+}
+function listControls() {
+  const isShop = menu[page] === 'Товары'
+  const pills =
+    page === 1
+      ? ''
+      : '<div class="stateFilters">' +
+        ['', ...states]
+          .map(
+            (s) =>
+              `<button type="button" class="${stateFilter === s ? 'active' : ''}" data-a="sfilter:${esc(s)}">${esc(s || 'Все')}</button>`
+          )
+          .join('') +
+        '</div>'
+  const opts = [
+    ['newest', 'Сначала новые'],
+    ['oldest', 'Сначала старые'],
+    ['title', 'По названию'],
+    ...(isShop
+      ? [
+          ['price-asc', 'Дешевле сначала'],
+          ['price-desc', 'Дороже сначала']
+        ]
+      : [])
+  ]
+  return `<div class="listControls">${pills}<select id="sortSelect" aria-label="Сортировка">${opts
+    .map(([v, label]) => `<option value="${v}"${sortMode === v ? ' selected' : ''}>${label}</option>`)
+    .join('')}</select></div>`
+}
 const count = (n, forms) =>
   n + ' ' + forms[n % 100 >= 11 && n % 100 <= 14 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2]
 function syncDock() {
@@ -174,8 +227,17 @@ function render() {
               btn('invite', 'user-plus', 'Создать приглашение', 'primary')
             : '') +
           btn('logout', 'log-out', 'Выйти'))
-  } else html = '<h2>' + menu[page] + '</h2>' + popular(filter(page)) + grid(filter(page))
+  } else {
+    const base = filter(page)
+    html = '<h2>' + menu[page] + '</h2>' + listControls() + popular(base) + grid(applyView(base))
+  }
   $('section').innerHTML = html
+  const sortEl = $('#sortSelect')
+  if (sortEl)
+    sortEl.onchange = () => {
+      sortMode = sortEl.value
+      render()
+    }
   refresh()
   connectRouter()
   connectBot()
@@ -230,7 +292,13 @@ function viewItem(it) {
   ${btn('edit:' + it.id, 'pencil', 'Редактировать', 'soft')}</div>
   ${src ? '<div class="readerMedia">' + picture(src, it.title, it.cover ? shot : '') + '</div>' : ''}
   <div class="readerBody">
-   <small>${[it.state, it.meta].filter(Boolean).map(esc).join(' · ')}</small>
+   <div class="stateBar" role="group" aria-label="Статус">${states
+     .map(
+       (s) =>
+         `<button type="button" class="${it.state === s ? 'active' : ''}" data-a="setstate:${it.id}:${esc(s)}">${esc(s)}</button>`
+     )
+     .join('')}</div>
+   ${it.meta ? '<small>' + esc(it.meta) + '</small>' : ''}
    <h2>${esc(it.title)}</h2>${tagRow(it.tags)}
    ${links.size ? '<div class="readerLinks">' + [...links.values()].join('') + '</div>' : ''}
    ${it.price ? '<p class="price"><strong>' + esc(it.price) + '</strong> · цена на скриншоте</p>' : ''}

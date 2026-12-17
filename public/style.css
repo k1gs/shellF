@@ -1181,6 +1181,53 @@ dialog:has(.reader) .close {
   padding: 22px 26px 26px;
   overflow-wrap: anywhere;
 }
+.stateBar,
+.listControls,
+.stateFilters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stateBar {
+  margin-bottom: 10px;
+}
+.listControls {
+  justify-content: space-between;
+  margin: 0 0 14px;
+}
+.stateBar button,
+.stateFilters button {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.stateBar button.active,
+.stateFilters button.active {
+  background: var(--red);
+  color: #fff;
+  border-color: var(--red);
+}
+[data-theme='green'] .stateBar button.active,
+[data-theme='green'] .stateFilters button.active {
+  color: #052019;
+}
+#sortSelect {
+  width: auto;
+  min-width: 170px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: inherit;
+  font-size: 13px;
+}
+[data-theme='green'] #sortSelect {
+  background: var(--panel);
+}
 .readerBody h2 {
   margin: 5px 0 14px;
   font-size: clamp(23px, 4vw, 30px);
@@ -1548,9 +1595,16 @@ button[hidden] {
   }
   .cropTools button,
   .cropActions button,
-  .shotButtons button {
+  .shotButtons button,
+  .stateBar button,
+  .stateFilters button {
     min-height: 48px;
     min-width: 48px;
+  }
+  #sortSelect {
+    min-height: 48px;
+    width: 100%;
+    font-size: 16px;
   }
   .cropHandle {
     width: 28px;

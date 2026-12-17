@@ -28,7 +28,40 @@ export function telegramApi(token, signal, request = fetch) {
   }
 }
 
-export function botSession({ call, owner, pair, processCard, save, active, albumDelay = 1800 }) {
+const botCategories = [
+  'Фильмы и сериалы',
+  'Аниме',
+  'Игры',
+  'Музыка',
+  'Книги',
+  'Манга',
+  'Товары',
+  'Софт',
+  'Полезное',
+  'Ссылки'
+]
+const draftMarkup = {
+  inline_keyboard: [
+    [
+      { text: 'Сохранить', callback_data: 'save' },
+      { text: 'Коллекция', callback_data: 'cat' },
+      { text: 'Отмена', callback_data: 'cancel' }
+    ]
+  ]
+}
+const categoryMarkup = {
+  inline_keyboard: [
+    ...Array.from({ length: Math.ceil(botCategories.length / 2) }, (_, i) =>
+      botCategories.slice(i * 2, i * 2 + 2).map((label, j) => ({
+        text: label,
+        callback_data: 'cat:' + (i * 2 + j)
+      }))
+    ),
+    [{ text: '← Назад', callback_data: 'cat:back' }]
+  ]
+}
+
+export function botSession({ call, owner, pair, processCard, save, search, active, albumDelay = 1800 }) {
   const albums = new Map()
   const processed = new Set()
   let queue = Promise.resolve()
@@ -90,7 +123,36 @@ export function botSession({ call, owner, pair, processCard, save, active, album
         callback_query_id: cb.id,
         text: draft ? '' : 'Черновик уже закрыт или устарел'
       }).catch(() => {})
-      if (!active() || !draft || !['save', 'cancel'].includes(cb.data)) return
+      if (!active() || !draft) return
+      const draftText = () => summary(draft) + '\n\nОтветь заметкой или исправлением. /help'
+      if (cb.data === 'cat') {
+        return call('editMessageText', {
+          chat_id: chat,
+          message_id: m.message_id,
+          text: draftText(),
+          reply_markup: categoryMarkup
+        })
+      }
+      if (cb.data === 'cat:back') {
+        return call('editMessageText', {
+          chat_id: chat,
+          message_id: m.message_id,
+          text: draftText(),
+          reply_markup: draftMarkup
+        })
+      }
+      if (/^cat:\d+$/.test(cb.data)) {
+        const picked = botCategories[Number(cb.data.slice(4))]
+        if (!picked) return
+        draft.category = picked
+        return call('editMessageText', {
+          chat_id: chat,
+          message_id: m.message_id,
+          text: draftText(),
+          reply_markup: draftMarkup
+        })
+      }
+      if (!['save', 'cancel'].includes(cb.data)) return
       if (cb.data === 'save') save(draft)
       drafts.delete(m.message_id)
       return call('editMessageText', {
@@ -103,18 +165,46 @@ export function botSession({ call, owner, pair, processCard, save, active, album
     if (text === '/start' || text === '/help')
       return send(
         chat,
-        'Перешли текст, ссылку или фото. Ответь на карточку заметкой. Для исправления ответь «Название: …», «Описание: …» или «Цена: …». Черновик доступен 30 минут до перезапуска сервера.'
+        'Перешли текст, ссылку или фото. Ответь на карточку заметкой. Для исправления ответь «Название: …», «Описание: …», «Цена: …» или «Коллекция: …» (либо нажми кнопку «Коллекция»). Поиск по полке: /find запрос или /find #тег. Черновик доступен 30 минут до перезапуска сервера.'
       )
+    const findMatch = text.match(/^\/(?:find|search)(?:\s+([\s\S]+))?$/i)
+    if (findMatch && !m.forward_origin) {
+      const q = (findMatch[1] || '').trim()
+      if (!q) return send(chat, 'Напиши запрос после команды, например: /find дюна или /find #халява')
+      const hits = search ? search(q).slice(0, 5) : []
+      if (!hits.length) return send(chat, 'Ничего не нашлось по запросу «' + q.slice(0, 80) + '».')
+      const lines = hits.map((it) =>
+        [
+          '• ' + it.title + ' (' + [it.category, it.state].filter(Boolean).join(' · ') + ')',
+          it.price && '  Цена: ' + it.price,
+          it.note && '  Заметка: ' + it.note.slice(0, 120),
+          (it.productUrl || it.url) && '  ' + (it.productUrl || it.url)
+        ]
+          .filter(Boolean)
+          .join('\n')
+      )
+      return send(chat, lines.join('\n\n').slice(0, 3500))
+    }
     if (/sk-or-[\w.-]{12,}|\d{6,}:[\w-]{30,}/.test(text))
       return send(chat, 'Похоже на ключ. Не пересылай секреты боту.')
     if (m.reply_to_message && text && !m.forward_origin) {
       const d = drafts.get(m.reply_to_message.message_id)
       if (!d) return send(chat, 'Ответь на активный черновик.')
-      const edit = text.match(/^(название|описание|цена)\s*:\s*(.+)$/is)
+      const edit = text.match(/^(название|описание|цена|коллекция)\s*:\s*(.+)$/is)
       if (edit) {
-        const key = { название: 'title', описание: 'desc', цена: 'price' }[edit[1].toLowerCase()]
-        d[key] = edit[2].trim().slice(0, key === 'price' ? 40 : key === 'title' ? 180 : 1300)
-        if (key === 'price') d.category = 'Товары'
+        const field = edit[1].toLowerCase()
+        if (field === 'коллекция') {
+          const val = edit[2].trim().toLowerCase()
+          const matched = botCategories.find(
+            (c) => c.toLowerCase() === val || c.toLowerCase().startsWith(val)
+          )
+          if (!matched) return send(chat, 'Выбери коллекцию: ' + botCategories.join(', '))
+          d.category = matched
+        } else {
+          const key = { название: 'title', описание: 'desc', цена: 'price' }[field]
+          d[key] = edit[2].trim().slice(0, key === 'price' ? 40 : key === 'title' ? 180 : 1300)
+          if (key === 'price') d.category = 'Товары'
+        }
       } else d.note = text.slice(0, 1000)
       return send(chat, 'Обновлено\n' + summary(d))
     }
@@ -149,14 +239,7 @@ export function botSession({ call, owner, pair, processCard, save, active, album
         expires: Date.now() + 1800000
       }
       const reply = await send(chat, summary(d) + '\n\nОтветь заметкой или исправлением. /help', {
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: 'Сохранить', callback_data: 'save' },
-              { text: 'Отмена', callback_data: 'cancel' }
-            ]
-          ]
-        }
+        reply_markup: draftMarkup
       })
       drafts.set(reply.message_id, d)
     } catch {
@@ -165,7 +248,7 @@ export function botSession({ call, owner, pair, processCard, save, active, album
   }
 }
 
-export function createBot({ db, dir, processCard, save, fail, api = telegramApi }) {
+export function createBot({ db, dir, processCard, save, search, fail, api = telegramApi }) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS telegram_bot(id INTEGER PRIMARY KEY, sealed BLOB NOT NULL, name TEXT, chat INTEGER, offset INTEGER DEFAULT 0)'
   )
@@ -186,6 +269,7 @@ export function createBot({ db, dir, processCard, save, fail, api = telegramApi 
       call,
       active,
       save,
+      search,
       processCard,
       owner: () => config?.chat,
       pair: (code, id) => {

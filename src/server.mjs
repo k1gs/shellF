@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { covers, safeCover, imagePolicy } from './sources/covers.mjs'
 import { createServer } from 'node:http'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -408,11 +408,47 @@ function saveItem(body, user) {
   }
 }
 const botOwner = { id: 1 }
+function searchOwnItems(uid, raw) {
+  const q = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .slice(0, 120)
+  if (!q) return []
+  const rows = sql('SELECT id,body FROM items WHERE uid=? ORDER BY id DESC').all(uid)
+  const out = []
+  for (const r of rows) {
+    const it = classify(JSON.parse(r.body), true)
+    const matched = q.startsWith('#')
+      ? q.split(/\s+/).every((t) => it.tags?.includes(t.replace(/^#/, '')))
+      : [
+          it.title,
+          it.desc,
+          it.note,
+          it.category,
+          it.price,
+          it.source,
+          it.url,
+          it.productUrl,
+          it.repository,
+          it.postText,
+          ...(it.tags || [])
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+    if (matched) {
+      out.push({ ...it, id: r.id })
+      if (out.length >= 6) break
+    }
+  }
+  return out
+}
 const bot = createBot({
   db,
   dir,
   fail,
   save: (card) => saveItem(card, botOwner),
+  search: (q) => searchOwnItems(botOwner.id, q),
   processCard: async (source, shot) => {
     const ai = !!currentKey(botOwner)
     if (!source && !ai) return { status: 'Без ИИ · укажи название ответом на карточку' }
@@ -447,6 +483,7 @@ const ocrFiles = new Map(
   ].map(([route, pkgPath]) => [route, resolveModule(pkgPath)])
 )
 const files = new Map()
+const assetHash = createHash('sha256')
 for (const f of [
   'app.webmanifest',
   '192.png',
@@ -468,8 +505,19 @@ for (const f of [
   'js/editor.js',
   'js/bot.js',
   'js/events.js'
-])
-  files.set('/' + f, readFileSync(join(publicDir, f)))
+]) {
+  const content = readFileSync(join(publicDir, f))
+  files.set('/' + f, content)
+  if (f === 'style.css' || f.startsWith('js/')) assetHash.update(content)
+}
+const assetVersion = assetHash.digest('hex').slice(0, 10)
+const stampHtml = (buf) =>
+  Buffer.from(
+    buf
+      .toString('utf8')
+      .replace(/(href|src)="(\/(?:style\.css|js\/[^"]+\.js))"/g, '$1="$2?v=' + assetVersion + '"')
+  )
+files.set('/index.html', stampHtml(files.get('/index.html')))
 createServer(async (req, res) => {
   const send = (data) => res.end(JSON.stringify(data))
   res.setHeader('Referrer-Policy', 'no-referrer')
@@ -521,10 +569,21 @@ createServer(async (req, res) => {
           woff2: 'font/woff2'
         }[f.split('.').pop()]
       )
-      res.setHeader('Cache-Control', /\.(html|css|js)$/.test(f) ? 'no-cache' : 'private,max-age=3600')
+      res.setHeader(
+        'Cache-Control',
+        f === '/index.html'
+          ? 'no-store'
+          : /\.(css|js)$/.test(f) && env.PREVIEW !== '1' && req.url.includes('?v=')
+            ? 'public,max-age=31536000,immutable'
+            : /\.(css|js)$/.test(f)
+              ? 'no-cache'
+              : 'private,max-age=3600'
+      )
       return res.end(
         env.PREVIEW === '1' && /\.(html|css|js)$/.test(f)
-          ? readFileSync(join(publicDir, f.slice(1)))
+          ? f === '/index.html'
+            ? stampHtml(readFileSync(join(publicDir, f.slice(1))))
+            : readFileSync(join(publicDir, f.slice(1)))
           : files.get(f)
       )
     }

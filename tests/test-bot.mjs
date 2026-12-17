@@ -28,7 +28,11 @@ const handle = botSession({
     category: 'Товары',
     price: shot ? '391 ₸' : ''
   }),
-  save: (item) => saved.push(item)
+  save: (item) => saved.push(item),
+  search: (q) =>
+    saved.filter((it) =>
+      [it.title, it.desc, it.note, it.category].join(' ').toLowerCase().includes(q.toLowerCase())
+    )
 })
 function message(id, text, extra = {}) {
   return { message: { chat: { type: 'private', id }, from: { id }, text, ...extra } }
@@ -60,9 +64,19 @@ assert.equal(saved[0].note, 'Взять завтра')
 assert.equal(saved[0].title, 'Зубная паста')
 await handle(message(7, 'Новый пост'))
 const cancel = calls.length
+await handle(button(7, cancel, 'cat'))
+assert(calls.at(-1).body.reply_markup.inline_keyboard.length > 2)
+await handle(button(7, cancel, 'cat:2'))
+assert.match(calls.at(-1).body.text, /Игры/)
+await handle(message(7, 'Коллекция: Фильмы', { reply_to_message: { message_id: cancel } }))
+assert.match(calls.at(-1).body.text, /Фильмы и сериалы/)
 await handle(button(7, cancel, 'cancel'))
 await handle(button(7, cancel, 'save'))
 assert.equal(saved.length, 1)
+await handle(message(7, '/find Зубная'))
+assert.match(calls.at(-1).body.text, /Зубная паста.*399 ₸/s)
+await handle(message(7, '/find несуществующее'))
+assert.match(calls.at(-1).body.text, /Ничего не нашлось/)
 for (const username of ['sample', undefined]) {
   const post = 'До $20 на регистрацию домена. Бонус действует первый месяц.'
   await handle(message(7, post, { forward_origin: { type: 'channel', chat: { username }, message_id: 42 } }))

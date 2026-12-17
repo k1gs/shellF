@@ -39,6 +39,14 @@ async function restart() {
 }
 try {
   await restart()
+  const home = await fetch('http://127.0.0.1:4198/')
+  const html = await home.text()
+  const stamped = html.match(/\/js\/shot\.js\?v=([a-f0-9]+)/)
+  assert(stamped, 'Expected versioned static asset URL in index.html')
+  assert.equal(home.headers.get('cache-control'), 'no-store')
+  const js = await fetch('http://127.0.0.1:4198' + stamped[0])
+  assert.equal(js.status, 200)
+  assert.match(js.headers.get('cache-control') || '', /immutable/)
   async function call(path, body = {}, cookie = '', expected = 200) {
     const r = await fetch('http://127.0.0.1:4198/' + path, {
       method: 'POST',
