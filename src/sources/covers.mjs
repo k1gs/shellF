@@ -1,5 +1,5 @@
 import { animeInfo } from './anime.mjs'
-import { productCovers } from './products.mjs'
+import { productCovers, searchBraveImages } from './products.mjs'
 // Keep previous CDN origins available for already saved cards.
 const hosts = [
   'shikimori.io',
@@ -45,6 +45,21 @@ export function safeCover(value) {
       return u.href
   } catch {}
   return ''
+}
+const roman = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6' }
+const gameWords = (s) =>
+  String(s || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\d]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => roman[w] || w)
+export function matchesGame(query, name) {
+  const terms = gameWords(query),
+    candidate = gameWords(name)
+  return terms.length > 0 && terms.every((t) => candidate.includes(t))
 }
 async function json(url) {
   const r = await fetch(url, {
@@ -92,8 +107,8 @@ export async function covers({ title, category, source }) {
       const data = await json(
         'https://store.steampowered.com/api/storesearch/?term=' + q + '&l=russian&cc=kz'
       )
-      const games = data.items.filter((g) => g.type === 'app')
-      const exact = games.find((g) => g.name.toLowerCase() === query.toLowerCase())
+      const games = data.items.filter((g) => g.type === 'app' && matchesGame(query, g.name))
+      const exact = games.find((g) => gameWords(g.name).join(' ') === gameWords(query).join(' '))
       if (exact) await steamArt(exact.id)
       for (const g of games.slice(0, 5)) add(g.name, g.tiny_image, 'Steam')
     }
@@ -123,6 +138,20 @@ export async function covers({ title, category, source }) {
       )
       for (const page of Object.values(data.query?.pages || {}).sort((a, b) => a.index - b.index))
         add(page.title, page.thumbnail?.source, 'Википедия')
+    }
+    if (!result.length && query.length <= 95 && !/https?:|@|sk-or-/i.test(query)) {
+      const hint = {
+        Игры: ' game cover',
+        'Фильмы и сериалы': ' poster',
+        Аниме: ' anime',
+        Манга: ' manga',
+        Книги: ' book cover',
+        Музыка: ' album cover'
+      }[category]
+      try {
+        const hits = await searchBraveImages(query + (hint || ''), query, true)
+        for (const hit of hits) add(hit.title, hit.src, 'Brave Images')
+      } catch {}
     }
   }
   return result.slice(0, 5)

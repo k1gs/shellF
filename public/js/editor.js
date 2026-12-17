@@ -213,7 +213,8 @@ function edit(it = {}) {
           .trim()
       for (const entry of list) {
         if (
-          ['Википедия', 'Open Library', 'Apple Music', 'Steam'].includes(entry.provider) &&
+          (['Википедия', 'Open Library', 'Apple Music', 'Steam'].includes(entry.provider) ||
+            (entry.provider === 'Brave Images' && category !== 'Товары')) &&
           !source.includes('store.steampowered.com/app/')
         ) {
           entry.manual =

@@ -40,7 +40,7 @@ const failed = await run(reply('', 'length'), reply(''))
 assert.equal(failed.diagnostics[0].issue, 'Исчерпан лимит токенов')
 assert.equal(failed.diagnostics[1].issue, 'Пустой ответ')
 console.log('PASS structured cards, empty, malformed, length, nested errors, bounded retries')
-import { safeCover } from '../src/sources/covers.mjs'
+import { safeCover, matchesGame } from '../src/sources/covers.mjs'
 import {
   matchesProduct,
   productName,
@@ -83,6 +83,9 @@ for (const title of [messy, 'Sony WH-1000XM5', 'Кофемолка ручная'
   assert.deepEqual(images, [[expected, src]])
 }
 assert.equal(safeCover('https://cdn.shopify.com/unrelated.png'), '')
+assert(!matchesGame('Alan Wake 2', 'Beat Saber - Monstercat Mixtape 2'))
+assert(matchesGame('Alan Wake 2', 'Alan Wake II'))
+assert(matchesGame('Elden Ring', 'ELDEN RING'))
 assert.equal(
   simplifyProductQuery('Киссы KIX Aroma Sense для стирки с ароматом розового перец и тонка, 52 шт.'),
   'kix aroma sense киссы стирки розового'

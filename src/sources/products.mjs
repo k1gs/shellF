@@ -102,8 +102,8 @@ export function imageHits(name, html, relaxed = false) {
   if (strict.length || !relaxed) return strict
   return collect(true)
 }
-async function imageSearch(name, relaxed = false) {
-  const response = await fetch('https://search.brave.com/images?q=' + encodeURIComponent(name), {
+export async function searchBraveImages(searchQuery, title = searchQuery, relaxed = true) {
+  const response = await fetch('https://search.brave.com/images?q=' + encodeURIComponent(searchQuery), {
     redirect: 'error',
     signal: AbortSignal.timeout(6500),
     headers: { Accept: 'text/html' }
@@ -117,7 +117,10 @@ async function imageSearch(name, relaxed = false) {
     if (size > 2500000) break
     chunks.push(chunk)
   }
-  return imageHits(name, Buffer.concat(chunks).toString(), relaxed)
+  return imageHits(title, Buffer.concat(chunks).toString(), relaxed)
+}
+async function imageSearch(name, relaxed = false) {
+  return searchBraveImages(name, name, relaxed)
 }
 export async function productCovers(title, add, read, search = imageSearch) {
   const name = productName(title)
