@@ -61,6 +61,45 @@ const categoryMarkup = {
   ]
 }
 
+const browseMenuMarkup = {
+  inline_keyboard: [
+    [
+      { text: 'Последние', callback_data: 'browse:recent' },
+      { text: '🔍 Поиск (inline)', switch_inline_query_current_chat: '' }
+    ],
+    ...Array.from({ length: Math.ceil(botCategories.length / 2) }, (_, i) =>
+      botCategories.slice(i * 2, i * 2 + 2).map((label, j) => ({
+        text: label,
+        callback_data: 'browse:cat:' + (i * 2 + j)
+      }))
+    )
+  ]
+}
+const browseBackMarkup = {
+  inline_keyboard: [
+    [
+      { text: '← Коллекции', callback_data: 'browse:menu' },
+      { text: '🔍 Поиск (inline)', switch_inline_query_current_chat: '' }
+    ]
+  ]
+}
+function formatHits(hits, emptyText) {
+  if (!hits.length) return emptyText
+  return hits
+    .map((it) =>
+      [
+        '• ' + it.title + ' (' + [it.category, it.state].filter(Boolean).join(' · ') + ')',
+        it.price && '  Цена: ' + it.price,
+        it.note && '  Заметка: ' + it.note.slice(0, 120),
+        (it.productUrl || it.url) && '  ' + (it.productUrl || it.url)
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+    .join('\n\n')
+    .slice(0, 3500)
+}
+
 export function botSession({ call, owner, pair, processCard, save, search, active, albumDelay = 1800 }) {
   const albums = new Map()
   const processed = new Set()
@@ -103,6 +142,33 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
       .slice(0, 3500)
   return handle
   async function handle(update) {
+    const iq = update.inline_query
+    if (iq) {
+      if (!active()) return
+      const allowed = owner() && iq.from?.id === owner()
+      const hits = allowed && search ? search(iq.query || '', 20) : []
+      const results = hits.map((it, idx) => {
+        const link = it.productUrl || it.url || it.catalog || ''
+        const messageText = [it.title, [it.category, it.price].filter(Boolean).join(' · '), it.desc, link]
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 3500)
+        return {
+          type: 'article',
+          id: String(it.id ?? idx),
+          title: String(it.title || 'Без названия').slice(0, 120),
+          description: [it.category, it.price, it.desc || it.note].filter(Boolean).join(' · ').slice(0, 180),
+          ...(it.cover ? { thumbnail_url: it.cover } : {}),
+          input_message_content: { message_text: messageText }
+        }
+      })
+      return call('answerInlineQuery', {
+        inline_query_id: iq.id,
+        results,
+        cache_time: 0,
+        is_personal: true
+      })
+    }
     const cb = update.callback_query,
       m = cb?.message || update.message
     const chat = m?.chat?.id
@@ -118,6 +184,39 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
     if (text.startsWith('/start ')) return send(chat, 'Аккаунт уже привязан. /help')
     for (const [id, d] of drafts) if (d.expires < Date.now()) drafts.delete(id)
     if (cb) {
+      if (cb.data?.startsWith('browse:')) {
+        await call('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {})
+        if (!active()) return
+        if (cb.data === 'browse:menu') {
+          return call('editMessageText', {
+            chat_id: chat,
+            message_id: m.message_id,
+            text: 'Полка shellF · выбери коллекцию или используй inline-поиск:',
+            reply_markup: browseMenuMarkup
+          })
+        }
+        if (cb.data === 'browse:recent') {
+          const hits = search ? search('', 8) : []
+          return call('editMessageText', {
+            chat_id: chat,
+            message_id: m.message_id,
+            text: 'Последние записи\n\n' + formatHits(hits, 'На полке пока пусто.'),
+            reply_markup: browseBackMarkup
+          })
+        }
+        if (/^browse:cat:\d+$/.test(cb.data)) {
+          const cat = botCategories[Number(cb.data.slice(11))]
+          if (!cat) return
+          const hits = search ? search('cat:' + cat, 8) : []
+          return call('editMessageText', {
+            chat_id: chat,
+            message_id: m.message_id,
+            text: cat + '\n\n' + formatHits(hits, 'В коллекции «' + cat + '» пока пусто.'),
+            reply_markup: browseBackMarkup
+          })
+        }
+        return
+      }
       const draft = drafts.get(m.message_id)
       await call('answerCallbackQuery', {
         callback_query_id: cb.id,
@@ -165,25 +264,25 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
     if (text === '/start' || text === '/help')
       return send(
         chat,
-        'Перешли текст, ссылку или фото. Ответь на карточку заметкой. Для исправления ответь «Название: …», «Описание: …», «Цена: …» или «Коллекция: …» (либо нажми кнопку «Коллекция»). Поиск по полке: /find запрос или /find #тег. Черновик доступен 30 минут до перезапуска сервера.'
+        'Перешли текст, ссылку или фото — соберу черновик. Ответь на карточку заметкой или правкой «Название: …», «Описание: …», «Цена: …», «Коллекция: …».\n\nБыстрый доступ к полке: /shelf, /recent, /find запрос или inline-поиск через @имя_бота в любом чате.',
+        { reply_markup: browseMenuMarkup }
       )
+    if (text === '/shelf')
+      return send(chat, 'Полка shellF · выбери коллекцию или используй inline-поиск:', {
+        reply_markup: browseMenuMarkup
+      })
+    if (text === '/recent') {
+      const hits = search ? search('', 8) : []
+      return send(chat, 'Последние записи\n\n' + formatHits(hits, 'На полке пока пусто.'), {
+        reply_markup: browseBackMarkup
+      })
+    }
     const findMatch = text.match(/^\/(?:find|search)(?:\s+([\s\S]+))?$/i)
     if (findMatch && !m.forward_origin) {
       const q = (findMatch[1] || '').trim()
       if (!q) return send(chat, 'Напиши запрос после команды, например: /find дюна или /find #халява')
-      const hits = search ? search(q).slice(0, 5) : []
-      if (!hits.length) return send(chat, 'Ничего не нашлось по запросу «' + q.slice(0, 80) + '».')
-      const lines = hits.map((it) =>
-        [
-          '• ' + it.title + ' (' + [it.category, it.state].filter(Boolean).join(' · ') + ')',
-          it.price && '  Цена: ' + it.price,
-          it.note && '  Заметка: ' + it.note.slice(0, 120),
-          (it.productUrl || it.url) && '  ' + (it.productUrl || it.url)
-        ]
-          .filter(Boolean)
-          .join('\n')
-      )
-      return send(chat, lines.join('\n\n').slice(0, 3500))
+      const hits = search ? search(q, 5) : []
+      return send(chat, formatHits(hits, 'Ничего не нашлось по запросу «' + q.slice(0, 80) + '».'))
     }
     if (/sk-or-[\w.-]{12,}|\d{6,}:[\w-]{30,}/.test(text))
       return send(chat, 'Похоже на ключ. Не пересылай секреты боту.')
@@ -287,7 +386,7 @@ export function createBot({ db, dir, processCard, save, search, fail, api = tele
             offset: config.offset,
             timeout: 25,
             limit: 5,
-            allowed_updates: ['message', 'callback_query']
+            allowed_updates: ['message', 'callback_query', 'inline_query']
           })
           if (!active()) return
           issue = ''
@@ -304,6 +403,14 @@ export function createBot({ db, dir, processCard, save, search, fail, api = tele
         }
       }
     }
+    void call('setMyCommands', {
+      commands: [
+        { command: 'shelf', description: 'Открыть полку и коллекции' },
+        { command: 'recent', description: 'Последние сохранённые карточки' },
+        { command: 'find', description: 'Поиск по полке' },
+        { command: 'help', description: 'Справка' }
+      ]
+    }).catch(() => {})
     void poll()
   }
   if (config)

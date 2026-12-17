@@ -18,6 +18,7 @@
   --line: #e7e4dc;
   --gray: #757571;
   --side: 244px;
+  --mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
 }
 body {
   margin: 0;
@@ -135,14 +136,21 @@ aside button.active {
 aside small {
   margin-left: auto;
   font-size: 12px;
+  font-family: var(--mono);
   opacity: 0.75;
 }
 h5 {
   font-size: 11px;
+  font-family: var(--mono);
   text-transform: uppercase;
-  letter-spacing: 1.6px;
+  letter-spacing: 1.4px;
   margin: 26px 14px 12px;
   color: #858580;
+}
+h5:before {
+  content: '// ';
+  color: var(--red);
+  opacity: 0.75;
 }
 footer {
   border-top: 1px solid var(--line);
@@ -860,6 +868,8 @@ img:not([hidden]) ~ svg {
 .wordmark {
   font-weight: 800;
   letter-spacing: -1.5px;
+  display: inline-flex;
+  align-items: center;
 }
 .wordmark span {
   color: var(--red);
@@ -868,6 +878,286 @@ img:not([hidden]) ~ svg {
   content: '›';
   color: var(--red);
   margin-right: 6px;
+  font-family: var(--mono);
+}
+.wordmark:after {
+  content: '';
+  display: inline-block;
+  width: 0.52em;
+  height: 0.14em;
+  margin-left: 3px;
+  align-self: flex-end;
+  margin-bottom: 0.16em;
+  border-radius: 1px;
+  background: var(--red);
+  animation: cursorBlink 1.15s steps(2, start) infinite;
+}
+@keyframes cursorBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wordmark:after {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+.search:focus-within {
+  border-color: var(--red);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 45%, transparent);
+}
+kbd,
+.tags button,
+.price strong,
+.wishPill {
+  font-family: var(--mono);
+}
+article small {
+  font-family: var(--mono);
+}
+[data-theme='green'] article:hover .art {
+  border-color: color-mix(in srgb, var(--red) 55%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 30%, transparent);
+}
+.sortGroup,
+.viewSwitch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.viewSwitch {
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.viewSwitch button {
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--gray);
+}
+.viewSwitch button.active {
+  background: var(--red);
+  color: #fff;
+}
+[data-theme='green'] .viewSwitch button.active {
+  color: #052019;
+}
+.grid.list {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.grid.list .tool {
+  grid-column: auto;
+  max-width: none;
+  border-radius: 12px;
+}
+.grid.list .tool .art {
+  border-bottom: 0;
+}
+.grid.list .tool .info {
+  padding: 0;
+}
+.grid.list .tool .heart {
+  top: 50%;
+  right: 10px;
+  background: none;
+}
+.grid.list article {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 56px 10px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+}
+[data-theme='green'] .grid.list article {
+  background: var(--panel);
+}
+.grid.list article:hover {
+  transform: none;
+  border-color: color-mix(in srgb, var(--red) 55%, var(--line));
+}
+.grid.list .art {
+  width: 64px;
+  height: 64px;
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 8px;
+  margin: 0;
+}
+.grid.list .info {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.grid.list .info strong {
+  margin-top: 0;
+}
+.grid.list .heart {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+.inboxBanner {
+  width: 100%;
+  justify-content: space-between;
+  padding: 12px 16px;
+  margin: 0 0 22px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+  background: color-mix(in srgb, var(--red) 9%, var(--paper));
+  font-family: var(--mono);
+  font-size: 13px;
+}
+[data-theme='green'] .inboxBanner {
+  background: color-mix(in srgb, var(--red) 12%, var(--panel));
+}
+.inboxBanner span {
+  margin-right: auto;
+  text-align: left;
+}
+.inboxBanner strong {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+  color: var(--red);
+}
+.inboxBanner svg:first-child {
+  color: var(--red);
+}
+.wishPill {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  color: var(--red);
+}
+.statGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+  margin: 16px 0 22px;
+}
+.statCard {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+}
+[data-theme='green'] .statCard,
+[data-theme='green'] .wishlistBox,
+[data-theme='green'] .statBar {
+  background: var(--panel);
+}
+.statCard:hover,
+.statBar:hover {
+  border-color: color-mix(in srgb, var(--red) 55%, var(--line));
+}
+.statCard strong {
+  font-family: var(--mono);
+  font-size: 28px;
+  line-height: 1.1;
+  color: var(--red);
+}
+.statCard span {
+  font-size: 13px;
+  color: var(--gray);
+}
+.wishlistBox {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  margin: 0 0 24px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+  background: var(--soft);
+}
+.wishlistBox svg {
+  color: var(--red);
+  width: 22px;
+  height: 22px;
+}
+.wishlistBox small {
+  display: block;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--gray);
+}
+.wishlistBox strong {
+  font-family: var(--mono);
+  font-size: 18px;
+}
+.statSection {
+  margin: 24px 0;
+}
+.statSection h3 {
+  font-family: var(--mono);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--gray);
+  margin: 0 0 12px;
+}
+.statSection h3:before {
+  content: '> ';
+  color: var(--red);
+}
+.statBars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.statBar {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  gap: 14px;
+}
+.statName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 180px;
+  flex: none;
+  text-align: left;
+}
+.barTrack {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--red);
+  min-width: 2px;
+}
+.statBar small {
+  font-family: var(--mono);
+  min-width: 28px;
+  text-align: right;
+  color: var(--gray);
 }
 .welcome {
   width: 100%;
@@ -1039,7 +1329,7 @@ h1 .wordmark {
 }
 @media (max-width: 540px) {
   h1 .wordmark {
-    display: inline;
+    display: inline-flex;
     font-size: 30px;
   }
   .libraryTitle {
@@ -1597,14 +1887,26 @@ button[hidden] {
   .cropActions button,
   .shotButtons button,
   .stateBar button,
-  .stateFilters button {
+  .stateFilters button,
+  .viewSwitch button {
     min-height: 48px;
     min-width: 48px;
   }
+  .sortGroup {
+    width: 100%;
+  }
   #sortSelect {
     min-height: 48px;
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 16px;
+  }
+  .statName {
+    width: 120px;
+    font-size: 13px;
+  }
+  .statGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .cropHandle {
     width: 28px;

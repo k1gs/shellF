@@ -47,6 +47,11 @@ document.onclick = async (e) => {
         stateFilter = id || ''
         render()
         break
+      case 'view':
+        viewMode = id === 'list' ? 'list' : 'grid'
+        localStorage.setItem('view', viewMode)
+        render()
+        break
       case 'setstate':
         if (it && extra && it.state !== extra) {
           await save({ ...it, state: extra })

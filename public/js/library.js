@@ -3,12 +3,33 @@ const filter = (i) =>
     i === 1 ? it.state === states[3] : i === 2 ? it.fav : i <= 3 || it.category === menu[i]
   )
 let stateFilter = '',
-  sortMode = 'newest'
+  sortMode = 'newest',
+  viewMode = localStorage.getItem('view') === 'list' ? 'list' : 'grid'
 function parsePrice(text) {
   const m = String(text || '')
     .replace(/[\s\u00a0\u202f]/g, '')
     .match(/\d+(?:[.,]\d+)?/)
   return m ? Number(m[0].replace(',', '.')) : NaN
+}
+function priceCurrency(text) {
+  return String(text || '')
+    .replace(/[\d\s.,\u00a0\u202f]+/g, '')
+    .trim()
+}
+function wishlistTotals(list) {
+  const sums = new Map()
+  for (const it of list) {
+    if (it.category !== 'Товары' || it.state !== 'В планах' || !it.price) continue
+    const val = parsePrice(it.price)
+    if (Number.isNaN(val)) continue
+    const cur = priceCurrency(it.price) || '—'
+    sums.set(cur, (sums.get(cur) || 0) + val)
+  }
+  return [...sums.entries()].map(([cur, sum]) =>
+    cur === '—'
+      ? Math.round(sum).toLocaleString('ru-RU')
+      : Math.round(sum).toLocaleString('ru-RU') + ' ' + cur
+  )
 }
 function applyView(list) {
   const filtered = stateFilter && page !== 1 ? list.filter((it) => it.state === stateFilter) : [...list]
@@ -51,9 +72,11 @@ function listControls() {
         ]
       : [])
   ]
-  return `<div class="listControls">${pills}<select id="sortSelect" aria-label="Сортировка">${opts
+  return `<div class="listControls">${pills}<div class="sortGroup"><select id="sortSelect" aria-label="Сортировка">${opts
     .map(([v, label]) => `<option value="${v}"${sortMode === v ? ' selected' : ''}>${label}</option>`)
-    .join('')}</select></div>`
+    .join(
+      ''
+    )}</select><div class="viewSwitch" role="group" aria-label="Вид списка"><button type="button" class="${viewMode === 'grid' ? 'active' : ''}" data-a="view:grid" aria-label="Сетка" title="Сетка">${icon('layout-grid')}</button><button type="button" class="${viewMode === 'list' ? 'active' : ''}" data-a="view:list" aria-label="Список" title="Список">${icon('list')}</button></div></div></div>`
 }
 const count = (n, forms) =>
   n + ' ' + forms[n % 100 >= 11 && n % 100 <= 14 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2]
@@ -158,9 +181,9 @@ function card(it) {
  }</div>
  ${btn('fav:' + it.id, 'heart', '', 'heart ' + (it.fav ? 'liked' : ''))}</article>`
 }
-const grid = (list) =>
+const grid = (list, asList = false) =>
   list.length
-    ? '<div class="grid">' + list.map(card).join('') + '</div>'
+    ? '<div class="grid' + (asList ? ' list' : '') + '">' + list.map(card).join('') + '</div>'
     : '<p class="empty">Здесь пока пусто</p>'
 const heading = (title, i) =>
   '<div class="row"><h2>' + title + '</h2>' + btn('nav:' + i, 'arrow-right', 'Все', 'more') + '</div>'
@@ -193,16 +216,51 @@ function render() {
         )
       )
   } else if (!page) {
+    const inbox = filter(1).length,
+      inProgress = items.filter((x) => x.state === 'В процессе')
     html = `<div class="hero"><h1><span class="wordmark">shell<span>F</span></span><span class="libraryTitle">Моя библиотека</span></h1><p>${count(n, ['запись', 'записи', 'записей'])} &nbsp; · &nbsp; ${count(k, ['коллекция', 'коллекции', 'коллекций'])}</p>
   ${n ? btn('random', 'shuffle', 'Случайная запись', 'dark') : btn('add', 'plus', 'Первая запись', 'dark')}</div>
-  ${!n ? '<button class="welcome" data-a="add">' + icon('clipboard-plus') + '<strong>Сохрани первую находку</strong><small>Вставь ссылку, пост или скриншот через Ctrl + V или нажми здесь</small></button>' : heading('Недавно добавлено', 3) + grid(items.slice(0, 4)) + (filter(4).length ? heading(icon('lightbulb') + 'Полезное', 4) + grid(filter(4).slice(0, 2)) : '')}`
+  ${inbox ? `<button type="button" class="inboxBanner" data-a="nav:1">${icon('inbox')}<span><strong>Входящие:</strong> ${count(inbox, ['неразобранная запись', 'неразобранные записи', 'неразобранных записей'])}</span>${icon('arrow-right')}</button>` : ''}
+  ${!n ? '<button class="welcome" data-a="add">' + icon('clipboard-plus') + '<strong>Сохрани первую находку</strong><small>Вставь ссылку, пост или скриншот через Ctrl + V или нажми здесь</small></button>' : (inProgress.length ? '<div class="row"><h2>' + icon('play') + 'В процессе</h2></div>' + grid(inProgress.slice(0, 4)) : '') + heading('Недавно добавлено', 3) + grid(items.slice(0, 4)) + (filter(4).length ? heading(icon('lightbulb') + 'Полезное', 4) + grid(filter(4).slice(0, 2)) : '')}`
   } else if (page === 14) {
+    const totals = wishlistTotals(items)
+    const byCat = menu
+      .slice(4, 14)
+      .map((name, i) => ({ name, idx: i + 4, icon: icons[i + 4], count: filter(i + 4).length }))
+      .sort((a, b) => b.count - a.count)
+    const maxCat = Math.max(1, byCat[0]?.count || 1)
+    const statCards = [
+      ['Всего', n, 'nav:3'],
+      ['Входящие', filter(1).length, 'nav:1'],
+      ['В планах', items.filter((x) => x.state === 'В планах').length, 'nav:3'],
+      ['В процессе', items.filter((x) => x.state === 'В процессе').length, 'nav:3'],
+      ['Готово', items.filter((x) => x.state === 'Готово').length, 'nav:3'],
+      ['Избранное', filter(2).length, 'nav:2']
+    ]
     html =
       '<h2>Статистика</h2>' +
-      states.map((s) => '<p>' + s + ' · ' + items.filter((x) => x.state === s).length + '</p>').join('') +
-      '<p>Всего записей · ' +
-      n +
-      '</p>'
+      '<div class="statGrid">' +
+      statCards
+        .map(
+          ([label, val, action]) =>
+            `<button type="button" class="statCard" data-a="${action}"><strong>${val}</strong><span>${label}</span></button>`
+        )
+        .join('') +
+      '</div>' +
+      (totals.length
+        ? `<div class="wishlistBox">${icon('shopping-bag')}<div><small>Вишлист · Товары в планах</small><strong>${esc(totals.join(' · '))}</strong></div></div>`
+        : '') +
+      '<div class="statSection"><h3>По коллекциям</h3><div class="statBars">' +
+      byCat
+        .map(
+          (c) =>
+            `<button type="button" class="statBar" data-a="nav:${c.idx}"><span class="statName">${icon(c.icon)}${esc(c.name)}</span><span class="barTrack"><span class="barFill" style="width:${Math.round((c.count / maxCat) * 100)}%"></span></span><small>${c.count}</small></button>`
+        )
+        .join('') +
+      '</div></div>' +
+      (items.some((x) => x.tags?.length)
+        ? '<div class="statSection"><h3>Популярные теги</h3>' + popular(items) + '</div>'
+        : '')
   } else if (page === 15) {
     html =
       '<h2>Настройки</h2><div class="routerPanel" id="installPanel"></div>' +
@@ -229,7 +287,15 @@ function render() {
           btn('logout', 'log-out', 'Выйти'))
   } else {
     const base = filter(page)
-    html = '<h2>' + menu[page] + '</h2>' + listControls() + popular(base) + grid(applyView(base))
+    const totals = menu[page] === 'Товары' ? wishlistTotals(base) : []
+    html =
+      '<h2>' +
+      menu[page] +
+      (totals.length ? '<small class="wishPill">В планах: ' + esc(totals.join(' · ')) + '</small>' : '') +
+      '</h2>' +
+      listControls() +
+      popular(base) +
+      grid(applyView(base), viewMode === 'list')
   }
   $('section').innerHTML = html
   const sortEl = $('#sortSelect')

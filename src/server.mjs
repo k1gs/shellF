@@ -408,37 +408,40 @@ function saveItem(body, user) {
   }
 }
 const botOwner = { id: 1 }
-function searchOwnItems(uid, raw) {
+function searchOwnItems(uid, raw, max = 6) {
   const q = String(raw || '')
     .trim()
-    .toLowerCase()
     .slice(0, 120)
-  if (!q) return []
+  const lower = q.toLowerCase()
   const rows = sql('SELECT id,body FROM items WHERE uid=? ORDER BY id DESC').all(uid)
   const out = []
   for (const r of rows) {
     const it = classify(JSON.parse(r.body), true)
-    const matched = q.startsWith('#')
-      ? q.split(/\s+/).every((t) => it.tags?.includes(t.replace(/^#/, '')))
-      : [
-          it.title,
-          it.desc,
-          it.note,
-          it.category,
-          it.price,
-          it.source,
-          it.url,
-          it.productUrl,
-          it.repository,
-          it.postText,
-          ...(it.tags || [])
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(q)
+    const matched = !lower
+      ? true
+      : lower.startsWith('cat:')
+        ? it.category.toLowerCase() === lower.slice(4)
+        : lower.startsWith('#')
+          ? lower.split(/\s+/).every((t) => it.tags?.includes(t.replace(/^#/, '')))
+          : [
+              it.title,
+              it.desc,
+              it.note,
+              it.category,
+              it.price,
+              it.source,
+              it.url,
+              it.productUrl,
+              it.repository,
+              it.postText,
+              ...(it.tags || [])
+            ]
+              .join(' ')
+              .toLowerCase()
+              .includes(lower)
     if (matched) {
       out.push({ ...it, id: r.id })
-      if (out.length >= 6) break
+      if (out.length >= max) break
     }
   }
   return out
@@ -448,7 +451,7 @@ const bot = createBot({
   dir,
   fail,
   save: (card) => saveItem(card, botOwner),
-  search: (q) => searchOwnItems(botOwner.id, q),
+  search: (q, max) => searchOwnItems(botOwner.id, q, max),
   processCard: async (source, shot) => {
     const ai = !!currentKey(botOwner)
     if (!source && !ai) return { status: 'Без ИИ · укажи название ответом на карточку' }

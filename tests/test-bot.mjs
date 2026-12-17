@@ -29,10 +29,14 @@ const handle = botSession({
     price: shot ? '391 ₸' : ''
   }),
   save: (item) => saved.push(item),
-  search: (q) =>
-    saved.filter((it) =>
-      [it.title, it.desc, it.note, it.category].join(' ').toLowerCase().includes(q.toLowerCase())
+  search: (q) => {
+    const lower = String(q || '').toLowerCase()
+    if (!lower) return saved
+    if (lower.startsWith('cat:')) return saved.filter((it) => it.category.toLowerCase() === lower.slice(4))
+    return saved.filter((it) =>
+      [it.title, it.desc, it.note, it.category].join(' ').toLowerCase().includes(lower)
     )
+  }
 })
 function message(id, text, extra = {}) {
   return { message: { chat: { type: 'private', id }, from: { id }, text, ...extra } }
@@ -77,6 +81,21 @@ await handle(message(7, '/find Зубная'))
 assert.match(calls.at(-1).body.text, /Зубная паста.*399 ₸/s)
 await handle(message(7, '/find несуществующее'))
 assert.match(calls.at(-1).body.text, /Ничего не нашлось/)
+await handle({ inline_query: { id: 'iq-bad', from: { id: 8 }, query: '' } })
+assert.equal(calls.at(-1).method, 'answerInlineQuery')
+assert.deepEqual(calls.at(-1).body.results, [])
+assert.equal(calls.at(-1).body.is_personal, true)
+assert.equal(calls.at(-1).body.cache_time, 0)
+await handle({ inline_query: { id: 'iq-ok', from: { id: 7 }, query: 'Зубная' } })
+assert.equal(calls.at(-1).body.results.length, 1)
+assert.equal(calls.at(-1).body.results[0].title, 'Зубная паста')
+assert(!calls.at(-1).body.results[0].input_message_content.message_text.includes('Взять завтра'))
+await handle(message(7, '/shelf'))
+const shelfMsg = calls.length
+await handle(button(7, shelfMsg, 'browse:recent'))
+assert.match(calls.at(-1).body.text, /Зубная паста/)
+await handle(button(7, shelfMsg, 'browse:cat:6'))
+assert.match(calls.at(-1).body.text, /Товары/)
 for (const username of ['sample', undefined]) {
   const post = 'До $20 на регистрацию домена. Бонус действует первый месяц.'
   await handle(message(7, post, { forward_origin: { type: 'channel', chat: { username }, message_id: 42 } }))
