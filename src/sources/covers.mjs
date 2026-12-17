@@ -57,9 +57,9 @@ const gameWords = (s) =>
     .filter(Boolean)
     .map((w) => roman[w] || w)
 export function matchesGame(query, name) {
-  const terms = gameWords(query),
-    candidate = gameWords(name)
-  return terms.length > 0 && terms.every((t) => candidate.includes(t))
+  const q = gameWords(query).join(' '),
+    candidate = gameWords(name).join(' ')
+  return !!q && (' ' + candidate + ' ').includes(' ' + q + ' ')
 }
 async function json(url) {
   const r = await fetch(url, {
