@@ -46,6 +46,12 @@ try {
   const guest = (await call('register', { ...b, code })).cookie
   await call('register', { name: 'extra', pass, code }, '', 400)
   await call('invite', {}, guest, 403)
+  await call('bot', { action: 'pair' }, guest, 403)
+  await call('bot', { action: 'pair' }, '', 403)
+  await call('save', { title: 'Паста', category: 'Товары', price: '391 ₸' }, owner)
+  const product = (await call('state', {}, owner)).items[0]
+  assert.equal(product.price, '391 ₸')
+  await call('delete', { id: product.id }, owner)
   const shot =
     'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q=='
   const key = 'sk-or-v1-' + 'x'.repeat(64)
@@ -60,6 +66,16 @@ try {
   assert.equal((await call('router', { action: 'check' }, owner)).configured, true)
   assert(!JSON.stringify(await call('state', {}, owner)).includes(key))
   assert.equal((await call('state', {}, guest)).ai, false)
+  const privateLink = 'https://t.me/c/98765/555'
+  const onlyLink = await call('analyze', { source: privateLink, ai: true }, owner)
+  assert.match(onlyLink.status, /Закрытый/)
+  assert(!onlyLink.title)
+  for (const args of [{ source: 'Бонус на домен\n' + privateLink }, { source: privateLink, shot }]) {
+    const card = await call('analyze', { ...args, ai: true }, owner)
+    assert.equal(card.title, args.shot ? 'Image' : 'Text')
+    assert.equal(card.url, privateLink)
+  }
+  console.log('PASS private Telegram link, supplied text and screenshot')
   assert.equal((await call('analyze', { source: 'Hello', ai: true }, owner)).title, 'Text')
   assert.equal((await call('analyze', { shot, ai: true }, owner)).title, 'Image')
   const source =

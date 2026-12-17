@@ -37,6 +37,7 @@ const form = $('#editor')
 form.isConnected = true
 const f = (form.elements = {
   tags: $('tags'),
+  price: $('price'),
   productUrl: $('productUrl'),
   source: $('source'),
   title: $('title'),

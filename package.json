@@ -6,7 +6,7 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node tests/test-quality.mjs && node tests/test-recognize.mjs && node tests/test-paste.mjs && node tests/test-telegram.mjs && node tests/test-movie.mjs && node tests/test.mjs",
+    "test": "node tests/test-bot.mjs && node tests/test-quality.mjs && node tests/test-recognize.mjs && node tests/test-paste.mjs && node tests/test-telegram.mjs && node tests/test-movie.mjs && node tests/test.mjs",
     "test:pwa": "node tests/test-pwa.mjs",
     "format": "prettier --write src tests scripts public"
   },

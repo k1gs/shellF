@@ -55,7 +55,14 @@ try {
       f.action = '/share'
       f.enctype = 'multipart/form-data'
       const input = document.createElement('input')
-      if (file) {
+      if (file === 'telegram') {
+        input.name = 'url'
+        input.value = 'https://t.me/c/98765/555'
+        const caption = document.createElement('input')
+        caption.name = 'text'
+        caption.value = 'Бонус на домен'
+        f.append(caption)
+      } else if (file) {
         input.type = 'file'
         input.name = 'image'
         const files = new DataTransfer()
@@ -79,6 +86,30 @@ try {
   console.log('PASS shared URL after login')
   await page.request.post('http://127.0.0.1:4197/router', { data: { key: 'sk-or-v1-' + 'x'.repeat(64) } })
   await page.goto('http://127.0.0.1:4197/')
+  await page.click('#dock [data-a=add]')
+  await page.fill('[name=source]', 'https://t.me/dvachannel/195203')
+  await page.click('[data-a=parse]')
+  await page.waitForFunction(
+    () => document.querySelector('[name=title]').value && document.querySelector('[data-a=parse]').disabled,
+    null,
+    { timeout: 14000 }
+  )
+  await page.fill('[name=title]', 'Моя правка')
+  await page.waitForFunction(() => !document.querySelector('[data-a=parse]').disabled)
+  assert.equal(await page.inputValue('[name=title]'), 'Моя правка')
+  assert.equal(await page.inputValue('[name=desc]'), 'Тест')
+  console.log('PASS Telegram draft before AI and preserved edits')
+  await page.click('dialog .close')
+  await page.click('header .mobile')
+  await page.click('aside [data-a="nav:15"]')
+  await page.waitForSelector('#botPanel input[type=password]')
+  await page.click('[data-a=checkKey]')
+  await page.waitForFunction(()=>document.querySelector('#routerStatus').textContent.includes('Ключ действует'))
+  console.log('PASS Telegram settings and independent OpenRouter controls')
+  await share('telegram')
+  await page.waitForFunction(() => document.querySelector('[name=title]')?.value === 'Text')
+  assert.equal(await page.inputValue('[name=source]'), 'Бонус на домен\nhttps://t.me/c/98765/555')
+  console.log('PASS Android share text plus private Telegram URL')
   await share(true)
   await page.waitForSelector('.shotPreview img')
   await page.waitForFunction(() => document.querySelector('#editor [name=title]')?.value === 'Image')

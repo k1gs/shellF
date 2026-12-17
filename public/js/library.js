@@ -99,7 +99,7 @@ function card(it) {
      ? '<p>' + esc(it.desc || it.note || it.url) + '</p>'
      : '<small>' +
        icon(icons[c] || 'bookmark') +
-       esc(it.category) +
+       esc(it.price || it.category) +
        (it.meta ? ' <em>·</em> ' + esc(it.meta) : '') +
        '</small>'
  }</div>
@@ -169,13 +169,16 @@ function render() {
           (data.user.id === 1 ? 'Владелец' : 'Пользователь') +
           '</p>' +
           (data.user.id === 1
-            ? routerPanel() + btn('invite', 'user-plus', 'Создать приглашение', 'primary')
+            ? '<div id="botPanel" class="routerPanel"></div>' +
+              routerPanel() +
+              btn('invite', 'user-plus', 'Создать приглашение', 'primary')
             : '') +
           btn('logout', 'log-out', 'Выйти'))
   } else html = '<h2>' + menu[page] + '</h2>' + popular(filter(page)) + grid(filter(page))
   $('section').innerHTML = html
   refresh()
   connectRouter()
+  connectBot()
   updateInstall()
 }
 function viewItem(it) {
@@ -230,6 +233,7 @@ function viewItem(it) {
    <small>${[it.state, it.meta].filter(Boolean).map(esc).join(' · ')}</small>
    <h2>${esc(it.title)}</h2>${tagRow(it.tags)}
    ${links.size ? '<div class="readerLinks">' + [...links.values()].join('') + '</div>' : ''}
+   ${it.price ? '<p class="price"><strong>' + esc(it.price) + '</strong> · цена на скриншоте</p>' : ''}
    ${it.desc ? '<p>' + esc(it.desc) + '</p>' : ''}
    <div class="readerNote"><strong>${icon('notebook-pen')}Моя заметка</strong>
    ${it.note ? '<p>' + esc(it.note) + '</p>' : btn('note:' + it.id, 'plus', 'Добавить заметку')}</div>

@@ -16,7 +16,7 @@ function routerPanel() {
 function connectRouter() {
   const form = $('#routerForm')
   if (!form) return
-  const panel = $('.routerPanel'),
+  const panel = form.closest('.routerPanel'),
     field = $('#routerKey'),
     feedback = $('#routerStatus')
   const lock = (value) => panel.querySelectorAll('button,input').forEach((el) => (el.disabled = value))

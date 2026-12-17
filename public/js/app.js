@@ -99,12 +99,35 @@ function toast(t) {
   clearTimeout(timer)
   timer = setTimeout(() => (out.textContent = ''), 4000)
 }
-async function api(path, payload = {}) {
+async function api(path, payload = {}, onDraft) {
   const r = await fetch('/' + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: onDraft ? 'application/x-ndjson' : 'application/json'
+    },
+    signal:
+      path === 'analyze' ? AbortSignal.timeout(payload.shot || payload.shotId ? 115000 : 68000) : undefined,
     body: JSON.stringify(payload)
   })
+  if (onDraft && r.headers.get('content-type')?.includes('application/x-ndjson')) {
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+    let pending = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      pending += value
+      const lines = pending.split('\n')
+      pending = lines.pop()
+      for (const line of lines) if (line) onDraft(JSON.parse(line).draft)
+    }
+    if (!pending) throw Error('Соединение прервалось')
+    const result = JSON.parse(pending)
+    if (result.error) throw Error(result.error)
+    return result
+  }
+  if (!r.headers.get('content-type')?.includes('application/json'))
+    throw Error('Сервер не ответил. Повтори через минуту.')
   const v = await r.json()
   if (!r.ok) throw Error(v.error)
   return v

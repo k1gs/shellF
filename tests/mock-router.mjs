@@ -5,7 +5,14 @@ https.get = () => {
 }
 import assert from 'node:assert/strict'
 const fake = 'sk-or-v1-' + 'x'.repeat(64)
+const realFetch = globalThis.fetch
 globalThis.fetch = async (url, options) => {
+  if (url === 'https://t.me/dvachannel/195203?embed=1') {
+    if (process.env.LIVE_TG === '1') return realFetch(url, options)
+    return new Response(
+      '<div data-post="dvachannel/195203"><div class="tgme_widget_message_text">Проверочный пост<br/>Текст для проверки предпросмотра.</div></div>'
+    )
+  }
   assert.equal(options.redirect, 'error')
   if (options.headers.Authorization !== 'Bearer ' + fake) return new Response(null, { status: 401 })
   if (url === 'https://openrouter.ai/api/v1/key')
@@ -13,7 +20,10 @@ globalThis.fetch = async (url, options) => {
   assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
   const { messages, model } = JSON.parse(options.body)
   assert.equal(model, 'openrouter/free')
+  assert(!JSON.stringify(messages).includes('98765/555'))
   const input = messages[1].content
+  if (typeof input === 'string' && /Проверочный пост|xQc/i.test(input))
+    await new Promise((resolve) => setTimeout(resolve, 1500))
   if (Array.isArray(input)) assert.match(input[1].image_url.url, /^data:image\/jpeg;base64,/)
   return Response.json({
     choices: [

@@ -17,6 +17,7 @@ function edit(it = {}) {
  <label>Название<input name="title" maxlength="180" value="${esc(it.title)}" placeholder="Название находки"></label>
  <div class="split"><label>Коллекция<select name="category">${options(categories, it.category || (page >= 4 && page < 14 ? menu[page] : 'Полезное'))}</select></label>
  <label>Статус<select name="state">${options(states, it.state || (page === 1 ? states[3] : states[0]))}</select></label></div>
+ <label id="priceLabel" hidden>Цена на скриншоте<input name="price" maxlength="40" placeholder="Сумма и валюта" value="${esc(it.price)}"></label>
  <div class="coverBar">${btn('movie', 'clapperboard', 'Найти фильм', 'soft')}${btn('covers', 'image', 'Найти обложку', 'soft')}<small id="coverStatus"></small></div>
  <div id="choices"></div>
  <label>Краткое описание<textarea name="desc" rows="3" placeholder="Чем это полезно?">${esc(it.desc)}</textarea></label>
@@ -155,6 +156,7 @@ function edit(it = {}) {
   const productLink = (text) => text.match(/https?:\/\/[^\s<>"，。！？【】]+/i)?.[0] || ''
   const showShop = () => {
     form.querySelector('[data-a=movie]').classList.toggle('irrelevant', f.category.value !== categories[0])
+    form.querySelector('#priceLabel').hidden = f.category.value !== 'Товары'
     shop.hidden = !(
       f.productUrl.value ||
       (f.category.value === 'Товары' && !/^https?:\/\/\S+$/i.test(f.source.value.trim()))
@@ -281,6 +283,7 @@ function edit(it = {}) {
       .filter(Boolean)
       .join(' · ')
     if (!v.title || f.title.value !== v.title || v.category !== f.category.value) return
+    if (v.preview && cover === v.preview && autoCover === cover) return
     if (autoCover && cover === autoCover) {
       cover = provider = autoCover = ''
       display([])
@@ -324,7 +327,7 @@ function edit(it = {}) {
     }
     feedback.textContent = hint
     parse.disabled = false
-    for (const name of ['title', 'desc', 'category']) {
+    for (const name of ['title', 'desc', 'category', 'price']) {
       if (generated[name] === f[name].value) f[name].value = name === 'category' ? initialCategory : ''
       delete generated[name]
     }
@@ -349,7 +352,7 @@ function edit(it = {}) {
       if (!active()) return
       feedback.textContent = v.status
       if (source !== f.source.value || filmURL(source) || film) return
-      for (const name of ['title', 'desc']) {
+      for (const name of ['title', 'desc', 'price']) {
         if (!f[name].value && v[name]) generated[name] = f[name].value = v[name]
       }
       suggestTags(v)
@@ -392,8 +395,20 @@ function edit(it = {}) {
         }
         const result = await readShot(shot.current())
         if (version !== shot.version() || !box.open || !form.isConnected) return
+        if (result.category === 'Товары') {
+          if (!categoryEdited) f.category.value = 'Товары'
+          if (!f.price.value) f.price.value = result.price
+          if (!f.title.value.trim()) f.title.value = result.title
+          if (!f.desc.value.trim()) f.desc.value = result.text
+          showShop()
+          status.textContent = result.inferred
+            ? 'Цена распознана приблизительно. Проверь валюту и сумму.'
+            : 'Товар · проверь название и цену со скриншота.'
+          return
+        }
         if (!f.title.value.trim()) f.title.value = result.title
-        if (!f.desc.value.trim() && result.text !== result.title) f.desc.value = result.text
+        if (!f.desc.value.trim() && result.text !== result.title && result.text.length < 160)
+          f.desc.value = result.text
         status.textContent = result.title
           ? 'Проверь распознанное название. Для постера нажми «Найти фильм».'
           : 'Не удалось уверенно прочитать название. Введи его ниже и нажми «Найти фильм» или подключи OpenRouter.'
@@ -404,9 +419,43 @@ function edit(it = {}) {
       }
       return
     }
-    const before = { title: f.title.value, desc: f.desc.value, category: f.category.value }
+    const before = {
+      price: f.price.value,
+      title: f.title.value,
+      desc: f.desc.value,
+      category: f.category.value
+    }
     parse.disabled = true
-    $('#status').textContent = 'Читаю источник…'
+    let hasDraft = false
+    const current = () =>
+      form.isConnected && box.open && version === shot.version() && source === f.source.value.trim()
+    const applyDraft = (v) => {
+      if (!current()) return
+      hasDraft = true
+      originalPost = v.postText || ''
+      postUrl = v.url
+      repository = v.repository || ''
+      showPost()
+      for (const name of ['title', 'desc', 'category', 'price']) {
+        if (!v[name] || before[name] !== f[name].value || before[name] || name === 'category') continue
+        before[name] = f[name].value = v[name]
+      }
+      if (!categoryEdited && before.category === f.category.value && categories.includes(v.category))
+        before.category = f.category.value = v.category
+      suggestTags(v)
+      completeCard(v)
+    }
+    feedback.textContent = 'Читаю источник…'
+    const started = Date.now()
+    const timer = setInterval(() => {
+      if (!current()) return
+      const seconds = Math.floor((Date.now() - started) / 1000)
+      feedback.textContent =
+        (hasDraft ? 'Пост загружен · жду ИИ. Можно сохранить сейчас.' : 'Идёт разбор…') +
+        ' · ' +
+        seconds +
+        ' с'
+    }, 1000)
     try {
       const local = () => ({
         title: source.match(/github\.com\/[^/\s]+\/([\w.-]+)/i)?.[1] || source.slice(0, 65),
@@ -419,12 +468,16 @@ function edit(it = {}) {
           ? await api('analyze', { catalogTitle: byTitle, category: before.category })
           : demo && !isTelegram && (!data.setup || data.ai)
             ? local()
-            : await api('analyze', {
-                source,
-                ai,
-                shot: ai ? shot.change() : undefined,
-                shotId: ai && shot.current() && shot.change() === undefined ? it.id : undefined
-              }).catch((e) => {
+            : await api(
+                'analyze',
+                {
+                  source,
+                  ai,
+                  shot: ai ? shot.change() : undefined,
+                  shotId: ai && shot.current() && shot.change() === undefined ? it.id : undefined
+                },
+                isTelegram && ai ? applyDraft : undefined
+              ).catch((e) => {
                 if (demo && !isTelegram) return local()
                 throw e
               })
@@ -442,7 +495,7 @@ function edit(it = {}) {
         showPost()
       }
       parsed = source
-      for (const name of ['title', 'desc']) {
+      for (const name of ['title', 'desc', 'price']) {
         if (v[name] && before[name] === f[name].value) f[name].value = v[name]
       }
       if (!categoryEdited && before.category === f.category.value && categories.includes(v.category))
@@ -452,9 +505,16 @@ function edit(it = {}) {
       if (shot.current() && ai && v.category === categories[0] && v.title && !film)
         caption.textContent = 'Для поиска постера нажми «Найти фильм»'
     } catch (e) {
-      toast(e.message)
+      if (current())
+        feedback.textContent =
+          (hasDraft ? 'Пост загружен, можно сохранить. ' : '') +
+          (e.name === 'TimeoutError' ? 'Время ожидания истекло. Повтори разбор.' : e.message)
     } finally {
-      parse.disabled = false
+      clearInterval(timer)
+      if (form.isConnected && version === shot.version()) {
+        if (!current()) feedback.textContent = 'Источник изменился. Нажми «Разобрать» ещё раз.'
+        parse.disabled = false
+      }
     }
   }
   form.onsubmit = async (e) => {
@@ -490,6 +550,7 @@ function edit(it = {}) {
       f.tags.focus()
       return toast('До 12 тегов по 32 символа. Используй буквы, цифры, +, - и _')
     }
+    if (obj.category !== 'Товары') obj.price = ''
     if (obj.productUrl.trim()) {
       try {
         const u = new URL(productLink(obj.productUrl))

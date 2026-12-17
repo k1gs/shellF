@@ -1524,3 +1524,11 @@ button[hidden] {
     font-size: 14px;
   }
 }
+
+#priceLabel[hidden] {
+  display: none;
+}
+.price strong {
+  color: var(--red);
+  font-size: 21px;
+}

@@ -1,3 +1,4 @@
+import { createBot } from './bot.mjs'
 import { enrich, steamListing } from './core/enrich.mjs'
 import { classify, tagsOf } from './core/classify.mjs'
 import { categoryFor, readPage, productFromUrl } from './sources/page.mjs'
@@ -140,7 +141,7 @@ function ownShot(uid, id) {
     'SELECT jpeg FROM shots JOIN items ON items.id=shots.item WHERE items.uid=? AND shots.item=?'
   ).get(uid, id)?.jpeg
 }
-async function analyze({ source, ai, shot, shotId, catalogTitle, category }, user) {
+async function analyze({ source, ai, shot, shotId, catalogTitle, category }, user, progress) {
   if (user && typeof catalogTitle === 'string' && ['Аниме', 'Манга'].includes(category)) {
     return { title: catalogTitle.trim().slice(0, 130), category, status: 'Поиск по названию' }
   }
@@ -160,7 +161,18 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
   const original = String(source || '')
     .trim()
     .slice(0, 16000)
-  if (filmLink(original)) {
+  // A private permalink is only a bookmark. Never fetch it or include it in the model prompt.
+  const privatePattern =
+    /(?:^|(?<=[\s(<]))(?:https?:\/\/)?(?:t\.me|telegram\.me)\/(?:c\/\d+\/\d+|joinchat\/[\w-]+|\+[\w-]+)[^\s<>]*/gi
+  const privateLink = original.match(privatePattern)?.[0]
+  const supplied = privateLink ? original.replace(privatePattern, '').trim() : original
+  if (privateLink && !supplied && !image) {
+    return {
+      status:
+        'Закрытый Telegram. Ссылка остаётся в форме. Добавь ниже текст поста или приложи скриншот и нажми «Разобрать». Можно сохранить только ссылку во входящие.'
+    }
+  }
+  if (!privateLink && filmLink(original)) {
     try {
       return (
         (await movie({ source: original })) || {
@@ -173,15 +185,15 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
     }
   }
   let telegram = null
-  if (telegramLink(original)) {
+  if (!privateLink && telegramLink(original)) {
     try {
       telegram = await telegramPost(original)
     } catch {}
     if (!telegram) return { status: 'Пост Telegram недоступен или без текста. Вставь текст или скриншот.' }
-  } else if (/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\//i.test(original)) {
+  } else if (!privateLink && /^(?:https?:\/\/)?(?:t\.me|telegram\.me)\//i.test(original)) {
     return { status: 'Нужна ссылка на публичный пост. Для закрытого чата вставь текст или скриншот.' }
   }
-  let post = telegram ? telegram.text : original
+  let post = telegram ? telegram.text : supplied
   const extra = telegram
     ? {
         preview: telegram.preview,
@@ -190,13 +202,26 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
         provider: 'Telegram'
       }
     : {}
+  if (telegram && ai && progress) {
+    progress(
+      classify({
+        ...extra,
+        title: telegram.title,
+        desc: telegram.desc,
+        url: telegram.url,
+        status: 'Пост загружен. Можно сохранить сейчас или дождаться ИИ.'
+      })
+    )
+  }
   const match = post.match(/(?:^|\s|\()(?:https?:\/\/)?github\.com\/([\w.-]+\/[\w.-]+)/i)
   const repo = telegram?.repo || match?.[1].replace(/[.,]+$/, '').replace(/\.git$/, '')
   const url =
-    telegram?.url || (repo ? 'https://github.com/' + repo : post.match(/https?:\/\/[^\s<>]+/i)?.[0] || '')
+    (privateLink && privateLink.replace(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\//i, 'https://t.me/')) ||
+    telegram?.url ||
+    (repo ? 'https://github.com/' + repo : post.match(/https?:\/\/[^\s<>]+/i)?.[0] || '')
   let page,
     fromAddress = false
-  if (user && !telegram && !repo && /^https?:\/\/\S+$/i.test(original)) {
+  if (user && !privateLink && !telegram && !repo && /^https?:\/\/\S+$/i.test(original)) {
     try {
       if (/^https:\/\/(?:www\.)?shikimori\.(?:one|io|me|org)\/(?:animes|mangas)\/[a-z]?\d+/i.test(original))
         return { url, status: 'Поиск по ID' }
@@ -331,6 +356,77 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
     ].join(' · ')
   }
 }
+function saveItem(body, user) {
+  const item = { tags: tagsOf(body.tags) }
+  for (const k of [
+    'title',
+    'desc',
+    'source',
+    'url',
+    'productUrl',
+    'note',
+    'category',
+    'state',
+    'postText',
+    'repository',
+    'meta',
+    'catalog'
+  ])
+    item[k] = String(body[k] || '').slice(0, k === 'title' ? 180 : 16000)
+  if (!item.title.trim()) fail('Введи название')
+  item.price =
+    item.category === 'Товары'
+      ? String(body.price || '')
+          .trim()
+          .slice(0, 40)
+      : ''
+  item.fav = !!body.fav
+  item.cover = safeCover(body.cover)
+  item.provider = item.cover ? String(body.provider || '').slice(0, 50) : ''
+  const json = JSON.stringify(item)
+  const jpeg = body.shot == null ? null : screenshot(body.shot)
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    let id = body.id
+    if (id) {
+      if (!sql('UPDATE items SET body=? WHERE uid=? AND id=?').run(json, user.id, id).changes)
+        fail('Нет записи', 404)
+    } else id = sql('INSERT INTO items(uid,body) VALUES(?,?)').run(user.id, json).lastInsertRowid
+    if (jpeg) sql('INSERT OR REPLACE INTO shots VALUES(?,?)').run(id, jpeg)
+    else if (body.shot === null) sql('DELETE FROM shots WHERE item=?').run(id)
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+}
+const botOwner = { id: 1 }
+const bot = createBot({
+  db,
+  dir,
+  fail,
+  save: (card) => saveItem(card, botOwner),
+  processCard: async (source, shot) => {
+    const ai = !!currentKey(botOwner)
+    if (!source && !ai) return { status: 'Без ИИ · укажи название ответом на карточку' }
+    const card = await enrich(await analyze({ source, shot, ai }, botOwner))
+    if (!card.preview && card.title && ['Игры', 'Товары'].includes(card.category)) {
+      const list = await covers({
+        title: card.coverQuery || card.title,
+        category: card.category,
+        source
+      }).catch(() => [])
+      const choice = list.find(
+        (c) => card.category === 'Товары' || c.name.toLowerCase() === card.title.toLowerCase()
+      )
+      if (choice) {
+        card.preview = choice.src
+        card.provider = choice.provider
+      }
+    }
+    return card
+  }
+})
 const ownerExists = () => !!sql('SELECT id FROM users LIMIT 1').get()
 const ocrFiles = new Map([
   ['/ocr/tesseract.js', 'tesseract.js/dist/tesseract.min.js'],
@@ -361,6 +457,7 @@ for (const f of [
   'js/app.js',
   'js/library.js',
   'js/editor.js',
+  'js/bot.js',
   'js/events.js'
 ])
   files.set('/' + f, readFileSync('public/' + f))
@@ -438,11 +535,17 @@ createServer(async (req, res) => {
       chunks.push(chunk)
     }
     const body = JSON.parse(Buffer.concat(chunks).toString())
+    if (path === '/bot') {
+      if (user?.id !== 1) fail('Только владелец', 403)
+      limit('bot-settings', 10)
+      return send(await bot.configure(body))
+    }
     if (path === '/router') return send(await configureRouter(body, user))
     if (path === '/state')
       return send({
         user,
         setup: !ownerExists(),
+        bot: user?.id === 1 ? bot.state() : undefined,
         ai: !!currentKey(user),
         saved: user?.id === 1 && !!savedKey,
         unreadable: user?.id === 1 && unreadable,
@@ -522,7 +625,16 @@ createServer(async (req, res) => {
         (!ownerExists() && env.PREVIEW === '1' && !envKey))
     ) {
       limit('analyze', 15)
-      return send(await enrich(await analyze(body, user)))
+      const progress =
+        user && req.headers.accept === 'application/x-ndjson'
+          ? (draft) => {
+              res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8')
+              res.setHeader('Cache-Control', 'no-store, no-transform')
+              res.setHeader('X-Accel-Buffering', 'no')
+              res.write(JSON.stringify({ draft }) + '\n')
+            }
+          : undefined
+      return send(await enrich(await analyze(body, user, progress)))
     }
     if (!user) fail('Войди в аккаунт', 401)
     if (path === '/logout') {
@@ -535,42 +647,7 @@ createServer(async (req, res) => {
       return send({ code })
     }
     if (path === '/save') {
-      const item = { tags: tagsOf(body.tags) }
-      for (const k of [
-        'title',
-        'desc',
-        'source',
-        'url',
-        'productUrl',
-        'note',
-        'category',
-        'state',
-        'postText',
-        'repository',
-        'meta',
-        'catalog'
-      ])
-        item[k] = String(body[k] || '').slice(0, k === 'title' ? 180 : 16000)
-      if (!item.title.trim()) fail('Введи название')
-      item.fav = !!body.fav
-      item.cover = safeCover(body.cover)
-      item.provider = item.cover ? String(body.provider || '').slice(0, 50) : ''
-      const json = JSON.stringify(item)
-      const jpeg = body.shot == null ? null : screenshot(body.shot)
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        let id = body.id
-        if (id) {
-          if (!sql('UPDATE items SET body=? WHERE uid=? AND id=?').run(json, user.id, id).changes)
-            fail('Нет записи', 404)
-        } else id = sql('INSERT INTO items(uid,body) VALUES(?,?)').run(user.id, json).lastInsertRowid
-        if (jpeg) sql('INSERT OR REPLACE INTO shots VALUES(?,?)').run(id, jpeg)
-        else if (body.shot === null) sql('DELETE FROM shots WHERE item=?').run(id)
-        db.exec('COMMIT')
-      } catch (e) {
-        db.exec('ROLLBACK')
-        throw e
-      }
+      saveItem(body, user)
       return send({})
     }
     if (path === '/delete') {

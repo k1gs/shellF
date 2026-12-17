@@ -78,6 +78,11 @@ function shotEditor(form, it) {
 }
 document.addEventListener('paste', (e) => {
   if (e.target.closest('#routerKey,input[type=password]')) return
+  if (/\d{6,}:[\w-]{30,}/.test(e.clipboardData.getData('text/plain'))) {
+    e.preventDefault()
+    toast('Вставь токен в Настройки → Telegram')
+    return
+  }
   if (/sk-or-(?:v1-)?[\w.-]{12,}/.test(e.clipboardData.getData('text/plain'))) {
     e.preventDefault()
     toast('Вставь ключ в Настройки → OpenRouter')
