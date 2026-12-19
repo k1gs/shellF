@@ -39,6 +39,24 @@ for (const code of [401, 402, 403, 429]) {
 const failed = await run(reply('', 'length'), reply(''))
 assert.equal(failed.diagnostics[0].issue, 'Исчерпан лимит токенов')
 assert.equal(failed.diagnostics[1].issue, 'Пустой ответ')
+const visionFallbackPayloads = []
+const textFallback = await recognize({
+  post: 'Подробный пост про шпаргалку по выбору моделей Anthropic для разных задач.',
+  image: 'data:image/jpeg;base64,abc',
+  key: 'fake',
+  active: () => true,
+  routerError: (n) => 'HTTP ' + n,
+  request: async (_, opts) => {
+    const body = JSON.parse(opts.body)
+    visionFallbackPayloads.push(body)
+    return visionFallbackPayloads.length === 1
+      ? Response.json({ error: { code: 503 } })
+      : Response.json(success)
+  }
+})
+assert.equal(textFallback.card.title, 'LocalSend')
+assert(Array.isArray(visionFallbackPayloads[0].messages[1].content))
+assert.equal(typeof visionFallbackPayloads[1].messages[1].content, 'string')
 console.log('PASS structured cards, empty, malformed, length, nested errors, bounded retries')
 import { safeCover, matchesGame } from '../src/sources/covers.mjs'
 import {

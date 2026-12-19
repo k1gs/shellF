@@ -131,28 +131,32 @@ export async function recognize({ post, readme, image, key, routerError, active,
   const prompt = ['Составь карточку.', post.slice(0, 5000), readme && 'README\n' + readme]
     .filter(Boolean)
     .join('\n')
-  const messages = [
-    { role: 'system', content: instruction },
-    {
-      role: 'user',
-      content: image
-        ? [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: image } }
-          ]
-        : prompt
-    }
-  ]
+  const system = { role: 'system', content: instruction }
+  const hasText = post.trim().length >= 30 || Boolean(readme)
   const diagnostics = []
   let fallback
+  let dropImage = false
   for (let i = 0; i < 2 && active(); i++) {
+    const useImage = Boolean(image) && !dropImage
+    const attemptMessages = [
+      system,
+      {
+        role: 'user',
+        content: useImage
+          ? [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: image } }
+            ]
+          : prompt
+      }
+    ]
     const row = { attempt: i + 1 }
     diagnostics.push(row)
     const start = Date.now()
     try {
       const payload = {
         model: 'openrouter/free',
-        messages,
+        messages: attemptMessages,
         max_tokens: i ? 3000 : 2048,
         reasoning: { effort: 'none' },
         temperature: 0.1,
@@ -165,7 +169,7 @@ export async function recognize({ post, readme, image, key, routerError, active,
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         redirect: 'error',
-        signal: AbortSignal.timeout(image ? 45000 : 20000)
+        signal: AbortSignal.timeout(useImage ? 45000 : 20000)
       })
       row.http = res.status
       const data = await res.json().catch(() => null)
@@ -174,6 +178,7 @@ export async function recognize({ post, readme, image, key, routerError, active,
       const code = res.ok ? Number(err?.code) || 502 : res.status
       if (!res.ok || err) {
         row.issue = code === 400 ? 'Модель отклонила параметры' : routerError(code)
+        if (useImage && hasText && [404, 408, 500, 502, 503, 504].includes(code)) dropImage = true
         if (![400, 404, 408, 500, 502, 503, 504].includes(code)) break
         continue
       }
@@ -189,14 +194,14 @@ export async function recognize({ post, readme, image, key, routerError, active,
         row.issue = 'Ответ заблокирован моделью'
         break
       }
-      const result = decode(choice?.message?.content, image)
+      const result = decode(choice?.message?.content, useImage)
       if (
         result.card &&
         foreign.test(result.card.title + result.card.desc + (result.card.tags || []).join(''))
       ) {
         fallback = cleanCard(result.card) || fallback
         row.issue = 'Посторонние символы в ответе'
-        messages[0].content +=
+        system.content +=
           ' Перепиши ответ на русском, используй только кириллицу и латиницу для текста и названий.'
         continue
       }
