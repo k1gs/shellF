@@ -188,6 +188,8 @@ try {
   assert.match(await page.innerText('.readerBody'), /1989/)
   assert.match(await page.innerText('.readerBody'), /Завязка/)
   assert.equal(await page.locator('.readerLinks a').count(), 1)
+  await page.click('.stateBar button:has-text("На хранении")')
+  await page.waitForSelector('.stateBar button.active:has-text("На хранении")')
   await page.click('.stateBar button:has-text("Готово")')
   await page.waitForSelector('.stateBar button.active:has-text("Готово")')
   await page.click('dialog .close')

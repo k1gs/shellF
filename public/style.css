@@ -1476,6 +1476,11 @@ dialog:has(.reader) .close {
   padding: 22px 26px 26px;
   overflow-wrap: anywhere;
 }
+.readerHeadActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .stateBar,
 .listControls,
 .stateFilters {
@@ -1969,6 +1974,16 @@ button[hidden] {
   .readerHead button {
     font-size: 13px;
     padding: 8px;
+  }
+  .readerHead [data-a^='shareitem:'] {
+    font-size: 0;
+    gap: 0;
+    min-width: 48px;
+    min-height: 48px;
+    justify-content: center;
+  }
+  .readerHead [data-a^='shareitem:'] svg {
+    display: block;
   }
   .readerHead button svg {
     display: none;

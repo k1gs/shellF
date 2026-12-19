@@ -59,6 +59,22 @@ document.onclick = async (e) => {
           toast('Статус: ' + extra)
         }
         break
+      case 'shareitem':
+        if (it && !demo) {
+          const { path } = await api('share-link', { id: it.id })
+          const url = location.origin + path
+          if (navigator.share) {
+            try {
+              await navigator.share({ title: it.title, url })
+              break
+            } catch (e) {
+              if (e?.name === 'AbortError') break
+            }
+          }
+          await navigator.clipboard.writeText(url)
+          toast('Временная ссылка скопирована (7 дней)')
+        }
+        break
       case 'tag':
         box.close()
         query = '#' + id

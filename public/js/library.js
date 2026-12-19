@@ -235,6 +235,7 @@ function render() {
       ['В планах', items.filter((x) => x.state === 'В планах').length, 'nav:3'],
       ['В процессе', items.filter((x) => x.state === 'В процессе').length, 'nav:3'],
       ['Готово', items.filter((x) => x.state === 'Готово').length, 'nav:3'],
+      ['На хранении', items.filter((x) => x.state === 'На хранении').length, 'nav:3'],
       ['Избранное', filter(2).length, 'nav:2']
     ]
     html =
@@ -355,7 +356,7 @@ function viewItem(it) {
   const showOriginal = original && ![it.title, it.desc, it.url].includes(original.trim())
   modal(`<div class="reader">
   <div class="readerHead"><span>${icon(icons[menu.indexOf(it.category)] || 'bookmark')}${esc(it.category)}</span>
-  ${btn('edit:' + it.id, 'pencil', 'Редактировать', 'soft')}</div>
+  <div class="readerHeadActions">${!demo ? btn('shareitem:' + it.id, 'share-2', 'Поделиться', 'soft') : ''}${btn('edit:' + it.id, 'pencil', 'Редактировать', 'soft')}</div></div>
   ${src ? '<div class="readerMedia">' + picture(src, it.title, it.cover ? shot : '') + '</div>' : ''}
   <div class="readerBody">
    <div class="stateBar" role="group" aria-label="Статус">${states

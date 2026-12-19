@@ -100,7 +100,17 @@ function formatHits(hits, emptyText) {
     .slice(0, 3500)
 }
 
-export function botSession({ call, owner, pair, processCard, save, search, active, albumDelay = 1800 }) {
+export function botSession({
+  call,
+  owner,
+  pair,
+  processCard,
+  save,
+  search,
+  share,
+  active,
+  albumDelay = 1800
+}) {
   const albums = new Map()
   const processed = new Set()
   let queue = Promise.resolve()
@@ -185,6 +195,21 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
     if (text.startsWith('/start ')) return send(chat, 'Аккаунт уже привязан. /help')
     for (const [id, d] of drafts) if (d.expires < Date.now()) drafts.delete(id)
     if (cb) {
+      if (cb.data?.startsWith('share:')) {
+        await call('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {})
+        if (!active() || !share) return
+        try {
+          const res = share(Number(cb.data.slice(6)))
+          return send(
+            chat,
+            res.url.startsWith('http')
+              ? 'Временная ссылка на 7 дней (без личной заметки):\n' + res.url
+              : 'Открой сайт один раз или задай PUBLIC_URL в .env. Ссылка: ' + res.url
+          )
+        } catch {
+          return send(chat, 'Карточка не найдена или удалена.')
+        }
+      }
       if (cb.data?.startsWith('browse:')) {
         await call('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {})
         if (!active()) return
@@ -253,9 +278,10 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
         })
       }
       if (!['save', 'cancel'].includes(cb.data)) return
+      let savedId
       if (cb.data === 'save') {
         try {
-          save(draft)
+          savedId = save(draft)
         } catch (err) {
           console.warn('Telegram bot save failed:', err?.message || err)
           return send(chat, 'Не удалось сохранить: ' + (err?.message || 'ошибка сервера'))
@@ -266,7 +292,12 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
         chat_id: chat,
         message_id: m.message_id,
         text: cb.data === 'save' ? 'Сохранено в shellF\n' + summary(draft) : 'Добавление отменено',
-        reply_markup: { inline_keyboard: [] }
+        reply_markup: {
+          inline_keyboard:
+            cb.data === 'save' && savedId && share
+              ? [[{ text: '🔗 Поделиться ссылкой', callback_data: 'share:' + savedId }]]
+              : []
+        }
       })
     }
     if (text === '/start' || text === '/help')
@@ -283,6 +314,31 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
       const hits = search ? search('', 8) : []
       return send(chat, 'Последние записи\n\n' + formatHits(hits, 'На полке пока пусто.'), {
         reply_markup: browseBackMarkup
+      })
+    }
+    const shareMatch = text.match(/^\/share(?:\s+([\s\S]+))?$/i)
+    if (shareMatch && !m.forward_origin) {
+      const q = (shareMatch[1] || '').trim()
+      if (!q) return send(chat, 'Напиши название или #тег после команды, например: /share дюна')
+      const hits = search ? search(q, 5) : []
+      if (!hits.length) return send(chat, 'Ничего не нашлось по запросу «' + q.slice(0, 80) + '».')
+      if (hits.length === 1 && share) {
+        const res = share(hits[0].id)
+        return send(
+          chat,
+          hits[0].title +
+            '\n' +
+            (res.url.startsWith('http')
+              ? 'Временная ссылка на 7 дней (без личной заметки):\n' + res.url
+              : 'Открой сайт один раз или задай PUBLIC_URL в .env. Ссылка: ' + res.url)
+        )
+      }
+      return send(chat, 'Выбери карточку для временной ссылки (7 дней):', {
+        reply_markup: {
+          inline_keyboard: hits.map((it) => [
+            { text: (it.title + ' · ' + it.category).slice(0, 60), callback_data: 'share:' + it.id }
+          ])
+        }
       })
     }
     const findMatch = text.match(/^\/(?:find|search)(?:\s+([\s\S]+))?$/i)
@@ -356,7 +412,7 @@ export function botSession({ call, owner, pair, processCard, save, search, activ
   }
 }
 
-export function createBot({ db, dir, processCard, save, search, fail, api = telegramApi }) {
+export function createBot({ db, dir, processCard, save, search, share, fail, api = telegramApi }) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS telegram_bot(id INTEGER PRIMARY KEY, sealed BLOB NOT NULL, name TEXT, chat INTEGER, offset INTEGER DEFAULT 0)'
   )
@@ -378,6 +434,7 @@ export function createBot({ db, dir, processCard, save, search, fail, api = tele
       active,
       save,
       search,
+      share,
       processCard,
       owner: () => config?.chat,
       pair: (code, id) => {
@@ -417,6 +474,7 @@ export function createBot({ db, dir, processCard, save, search, fail, api = tele
         { command: 'shelf', description: 'Открыть полку и коллекции' },
         { command: 'recent', description: 'Последние сохранённые карточки' },
         { command: 'find', description: 'Поиск по полке' },
+        { command: 'share', description: 'Создать временную ссылку на карточку' },
         { command: 'help', description: 'Справка' }
       ]
     }).catch(() => {})

@@ -28,7 +28,12 @@ const handle = botSession({
     category: 'Товары',
     price: shot ? '391 ₸' : ''
   }),
-  save: (item) => saved.push(item),
+  save: (item) => {
+    const id = saved.length + 1
+    saved.push({ ...item, id })
+    return id
+  },
+  share: (id) => ({ url: 'https://shelf.example/s/tok-' + id }),
   search: (q) => {
     const lower = String(q || '').toLowerCase()
     if (!lower) return saved
@@ -79,6 +84,8 @@ await handle(button(7, cancel, 'save'))
 assert.equal(saved.length, 1)
 await handle(message(7, '/find Зубная'))
 assert.match(calls.at(-1).body.text, /Зубная паста.*399 ₸/s)
+await handle(message(7, '/share Зубная'))
+assert.match(calls.at(-1).body.text, /https:\/\/shelf\.example\/s\/tok-1/)
 await handle(message(7, '/find несуществующее'))
 assert.match(calls.at(-1).body.text, /Ничего не нашлось/)
 await handle({ inline_query: { id: 'iq-bad', from: { id: 8 }, query: '' } })

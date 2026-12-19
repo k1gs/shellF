@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,salt TE
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER);
 CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY,expires INTEGER);
 CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY,uid INTEGER,body TEXT);
-CREATE TRIGGER IF NOT EXISTS remove_shot AFTER DELETE ON items BEGIN DELETE FROM shots WHERE item=OLD.id; END;`)
+CREATE TABLE IF NOT EXISTS shares(token TEXT PRIMARY KEY,item INTEGER NOT NULL,uid INTEGER NOT NULL,expires INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS remove_shot AFTER DELETE ON items BEGIN DELETE FROM shots WHERE item=OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS remove_share AFTER DELETE ON items BEGIN DELETE FROM shares WHERE item=OLD.id; END;`)
 const sql = (q) => db.prepare(q),
   token = () => randomBytes(24).toString('hex')
 const envKey = env.OPENROUTER_API_KEY?.trim(),
@@ -397,10 +399,105 @@ function saveItem(body, user) {
     if (jpeg) sql('INSERT OR REPLACE INTO shots VALUES(?,?)').run(id, jpeg)
     else if (body.shot === null) sql('DELETE FROM shots WHERE item=?').run(id)
     db.exec('COMMIT')
+    return Number(id)
   } catch (e) {
     db.exec('ROLLBACK')
     throw e
   }
+}
+const shareTtl = 7 * 86400000
+let lastOrigin = (env.PUBLIC_URL || '').trim().replace(/\/+$/, '')
+function rememberOrigin(req) {
+  if (env.PUBLIC_URL?.trim()) return
+  const origin = req.headers.origin
+  if (typeof origin === 'string' && /^https?:\/\/[^/\s]+$/i.test(origin)) {
+    lastOrigin = origin.replace(/\/+$/, '')
+    return
+  }
+  const hostHeader = req.headers['x-forwarded-host'] || req.headers.host
+  const proto = req.headers['x-forwarded-proto'] || (env.SECURE_COOKIE === '1' ? 'https' : 'http')
+  if (typeof hostHeader === 'string' && /^[a-z0-9.:-]+$/i.test(hostHeader))
+    lastOrigin = proto.split(',')[0].trim() + '://' + hostHeader.split(',')[0].trim()
+}
+function createShare(itemId, uid) {
+  if (!sql('SELECT id FROM items WHERE id=? AND uid=?').get(itemId, uid)) fail('Нет записи', 404)
+  const now = Date.now()
+  sql('DELETE FROM shares WHERE expires<=?').run(now)
+  const tok = randomBytes(18).toString('base64url')
+  const expires = now + shareTtl
+  sql('INSERT INTO shares(token,item,uid,expires) VALUES(?,?,?,?)').run(tok, itemId, uid, expires)
+  return { token: tok, expires, url: lastOrigin ? lastOrigin + '/s/' + tok : '/s/' + tok }
+}
+const escHtml = (v) =>
+  String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+function sharePageHtml(it, tok, hasShot, expires) {
+  const imgSrc = it.cover || (hasShot ? '/s/' + tok + '/shot' : '')
+  const links = []
+  const seen = new Set()
+  const privateTg = /(?:t\.me|telegram\.me)\/(?:c\/\d+|joinchat\/|\+)/i
+  for (const raw of [it.productUrl, it.url, it.repository, it.catalog]) {
+    if (!raw || privateTg.test(raw)) continue
+    try {
+      const u = new URL(raw)
+      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || seen.has(u.href)) continue
+      seen.add(u.href)
+      links.push({ href: u.href, label: u.hostname.replace(/^www\./, '') })
+    } catch {}
+  }
+  const ogDesc = [it.category, it.price, it.desc].filter(Boolean).join(' · ').slice(0, 220)
+  const until = new Date(expires).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+  return `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta property="og:title" content="${escHtml(it.title)}">
+${ogDesc ? `<meta property="og:description" content="${escHtml(ogDesc)}">` : ''}
+${it.cover ? `<meta property="og:image" content="${escHtml(it.cover)}">` : ''}
+<title>${escHtml(it.title)} — shellF</title>
+<link rel="icon" href="/favicon.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:#071310;color:#eff7f3;font:500 15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif;padding:24px 16px 48px;display:flex;justify-content:center}
+main{width:min(680px,100%);background:#0c1e19;border:1px solid #1b3830;border-radius:20px;overflow:hidden;align-self:start}
+.top{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid #1b3830;font:700 13px ui-monospace,Consolas,monospace;color:#8fb0a5}
+.brand{color:#eff7f3;font-size:16px}.brand b{color:#3df2b4}
+.media{background:#050d0b;display:flex;justify-content:center;max-height:420px;overflow:hidden}
+.media img{max-width:100%;max-height:420px;object-fit:contain;display:block}
+.body{padding:22px 24px 26px}
+.meta{font:600 12px ui-monospace,Consolas,monospace;color:#8fb0a5;margin-bottom:6px}
+h1{margin:0 0 12px;font-size:clamp(22px,4vw,28px);line-height:1.25}
+.price{font:700 16px ui-monospace,Consolas,monospace;color:#3df2b4;margin:0 0 12px}
+.desc{margin:0 0 16px;white-space:pre-wrap;color:#d6e7e0}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.tags span{font:600 12px ui-monospace,Consolas,monospace;padding:5px 10px;border-radius:999px;background:#112922;border:1px solid #1b3830;color:#3df2b4}
+.links{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 18px}
+.links a{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;border-radius:10px;background:#112922;border:1px solid #1f443a;color:#3df2b4;text-decoration:none;font-weight:700;font-size:14px}
+.links a:hover{border-color:#3df2b4}
+.foot{padding:12px 24px;border-top:1px solid #1b3830;font:500 12px ui-monospace,Consolas,monospace;color:#729186}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><span class="brand">› shell<b>F</b>_</span><span>${escHtml(it.category || 'Карточка')}</span></div>
+${imgSrc ? `<div class="media"><img referrerpolicy="no-referrer" src="${escHtml(imgSrc)}" alt="${escHtml(it.title)}"></div>` : ''}
+<div class="body">
+${it.meta ? `<div class="meta">${escHtml(it.meta)}</div>` : ''}
+<h1>${escHtml(it.title)}</h1>
+${it.price ? `<p class="price">${escHtml(it.price)}</p>` : ''}
+${it.desc ? `<p class="desc">${escHtml(it.desc)}</p>` : ''}
+${it.tags?.length ? `<div class="tags">${it.tags.map((t) => `<span>#${escHtml(t)}</span>`).join('')}</div>` : ''}
+${links.length ? `<div class="links">${links.map((l) => `<a href="${escHtml(l.href)}" target="_blank" rel="noopener noreferrer">${escHtml(l.label)} ↗</a>`).join('')}</div>` : ''}
+</div>
+<div class="foot">Временная ссылка shellF · действует до ${escHtml(until)}</div>
+</main>
+</body>
+</html>`
 }
 const botOwner = { id: 1 }
 function searchOwnItems(uid, raw, max = 6) {
@@ -447,6 +544,7 @@ const bot = createBot({
   fail,
   save: (card) => saveItem(card, botOwner),
   search: (q, max) => searchOwnItems(botOwner.id, q, max),
+  share: (itemId) => createShare(itemId, botOwner.id),
   processCard: async (source, shot) => {
     const ai = !!currentKey(botOwner)
     if (!source && !ai) return { status: 'Без ИИ · укажи название ответом на карточку' }
@@ -542,6 +640,33 @@ createServer(async (req, res) => {
       session,
       Date.now()
     )
+    if (user?.id === 1) rememberOrigin(req)
+    const shareMatch = req.method === 'GET' && path.match(/^\/s\/([A-Za-z0-9_-]{16,64})(\/shot)?$/)
+    if (shareMatch) {
+      const [, tok, isShot] = shareMatch
+      const row = sql(
+        'SELECT items.id,items.body,shares.expires,EXISTS(SELECT 1 FROM shots WHERE item=items.id) AS attached FROM shares JOIN items ON items.id=shares.item AND items.uid=shares.uid WHERE shares.token=? AND shares.expires>?'
+      ).get(tok, Date.now())
+      if (!row) {
+        if (isShot) fail('Нет изображения', 404)
+        res.statusCode = 404
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        return res.end(
+          '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ссылка устарела — shellF</title><body style="margin:0;min-height:100dvh;display:grid;place-items:center;background:#071310;color:#eff7f3;font:600 16px system-ui,sans-serif;padding:24px;text-align:center"><div><p style="font:700 20px ui-monospace,Consolas,monospace;color:#3df2b4">› shellF_</p><p>Ссылка устарела или карточка удалена.</p></div></body></html>'
+        )
+      }
+      if (isShot) {
+        const jpeg = sql('SELECT jpeg FROM shots WHERE item=?').get(row.id)?.jpeg
+        if (!jpeg) fail('Нет изображения', 404)
+        res.setHeader('Content-Type', 'image/jpeg')
+        res.setHeader('X-Content-Type-Options', 'nosniff')
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+        return res.end(jpeg)
+      }
+      const it = classify(JSON.parse(row.body), true)
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      return res.end(sharePageHtml(it, tok, !!row.attached, row.expires))
+    }
     if (req.method === 'GET' && /^\/shot\/\d+$/.test(path)) {
       const jpeg = user && ownShot(user.id, Number(path.slice(6)))
       if (!jpeg) fail('Нет изображения', 404)
@@ -721,6 +846,11 @@ createServer(async (req, res) => {
       const code = token()
       sql('INSERT INTO invites VALUES(?,?)').run(code, Date.now() + 86400000)
       return send({ code })
+    }
+    if (path === '/share-link') {
+      limit('share-link', 30)
+      const { token: tok, expires } = createShare(Number(body.id), user.id)
+      return send({ path: '/s/' + tok, expires })
     }
     if (path === '/save') {
       saveItem(body, user)
