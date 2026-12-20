@@ -158,8 +158,14 @@ export function botSession({
       const allowed = owner() && iq.from?.id === owner()
       const hits = allowed && search ? search(iq.query || '', 20) : []
       const results = hits.map((it, idx) => {
-        const link = it.productUrl || it.url || it.catalog || ''
-        const messageText = [it.title, [it.category, it.price].filter(Boolean).join(' · '), it.desc, link]
+        const link = share?.(it.id, true)?.url
+        if (!link) return null
+        const messageText = [
+          it.title,
+          [it.category, it.price].filter(Boolean).join(' · '),
+          it.desc,
+          it.tags?.length && it.tags.map((t) => '#' + t).join(' ')
+        ]
           .filter(Boolean)
           .join('\n')
           .slice(0, 3500)
@@ -168,13 +174,16 @@ export function botSession({
           id: String(it.id ?? idx),
           title: String(it.title || 'Без названия').slice(0, 120),
           description: [it.category, it.price, it.desc || it.note].filter(Boolean).join(' · ').slice(0, 180),
-          ...(it.cover ? { thumbnail_url: it.cover } : {}),
-          input_message_content: { message_text: messageText }
+          ...(/^https:\/\//i.test(it.cover) ? { thumbnail_url: it.cover } : {}),
+          input_message_content: { message_text: messageText + '\nОткрыть в shellF · 7 дней\n' + link }
         }
       })
       return call('answerInlineQuery', {
         inline_query_id: iq.id,
-        results,
+        results: results.filter(Boolean),
+        ...(hits.length && !results.some(Boolean)
+          ? { button: { text: 'Настроить ссылки shellF', start_parameter: 'links' } }
+          : {}),
         cache_time: 0,
         is_personal: true
       })
@@ -192,6 +201,11 @@ export function botSession({
     if (chat !== owner()) return
     if (!cb && m.via_bot) return
     if (!cb && m.media_group_id) return collect(m)
+    if (text === '/start links')
+      return send(
+        chat,
+        'Открой shellF под владельцем по публичному HTTPS-адресу или задай PUBLIC_URL на сервере и перезапусти его. Затем повтори поиск.'
+      )
     if (text.startsWith('/start ')) return send(chat, 'Аккаунт уже привязан. /help')
     for (const [id, d] of drafts) if (d.expires < Date.now()) drafts.delete(id)
     if (cb) {
@@ -204,7 +218,7 @@ export function botSession({
             chat,
             res.url.startsWith('http')
               ? 'Временная ссылка на 7 дней (без личной заметки):\n' + res.url
-              : 'Открой сайт один раз или задай PUBLIC_URL в .env. Ссылка: ' + res.url
+              : 'Открой сайт по HTTPS или задай PUBLIC_URL на сервере.'
           )
         } catch {
           return send(chat, 'Карточка не найдена или удалена.')
@@ -303,7 +317,7 @@ export function botSession({
     if (text === '/start' || text === '/help')
       return send(
         chat,
-        'Перешли текст, ссылку или фото — соберу черновик. Ответь на карточку заметкой или правкой «Название: …», «Описание: …», «Цена: …», «Коллекция: …».\n\nБыстрый доступ к полке: /shelf, /recent, /find запрос или inline-поиск через @имя_бота в любом чате.',
+        'Перешли текст, ссылку или фото — соберу черновик. Ответь на карточку заметкой или правкой «Название: …», «Описание: …», «Цена: …», «Коллекция: …».\n\nБыстрый доступ к полке: /shelf, /recent, /find запрос или в любом чате напиши @имя_бота и слова из карточки. Выбери результат, чтобы отправить ссылку на 7 дней. Получатель увидит карточку и скриншот, личная заметка останется у тебя.',
         { reply_markup: browseMenuMarkup }
       )
     if (text === '/shelf')
@@ -330,7 +344,7 @@ export function botSession({
             '\n' +
             (res.url.startsWith('http')
               ? 'Временная ссылка на 7 дней (без личной заметки):\n' + res.url
-              : 'Открой сайт один раз или задай PUBLIC_URL в .env. Ссылка: ' + res.url)
+              : 'Открой сайт по HTTPS или задай PUBLIC_URL на сервере.')
         )
       }
       return send(chat, 'Выбери карточку для временной ссылки (7 дней):', {

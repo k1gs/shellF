@@ -1,3 +1,4 @@
+import '../public/js/search.js'
 import assert from 'node:assert/strict'
 import { botSession, createBot } from '../src/bot.mjs'
 import { DatabaseSync } from 'node:sqlite'
@@ -5,6 +6,13 @@ import { recognize } from '../src/core/recognize.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 
+const memory = [
+  { title: 'Пример', note: 'Anthropic', postText: 'токенов', tags: ['софт'] },
+  { title: 'Токены Anthropic', desc: 'Прошивка', catalog: 'https://example.org/ёж', tags: ['Софт'] }
+]
+assert.deepEqual(searchShelf(memory, 'токены anthropic'), [memory[1], memory[0]])
+assert.deepEqual(searchShelf(memory, '#софт прошивка еж'), [memory[1]])
+assert.deepEqual(searchShelf(memory, 'anthropic #токены'), [])
 const photo = 'data:image/jpeg;base64,example'
 let owner = 0
 const calls = [],
@@ -97,6 +105,10 @@ await handle({ inline_query: { id: 'iq-ok', from: { id: 7 }, query: 'Зубна�
 assert.equal(calls.at(-1).body.results.length, 1)
 assert.equal(calls.at(-1).body.results[0].title, 'Зубная паста')
 assert(!calls.at(-1).body.results[0].input_message_content.message_text.includes('Взять завтра'))
+assert.match(
+  calls.at(-1).body.results[0].input_message_content.message_text,
+  /https:\/\/shelf\.example\/s\/tok-1/
+)
 await handle(message(7, '/shelf'))
 const shelfMsg = calls.length
 await handle(button(7, shelfMsg, 'browse:recent'))

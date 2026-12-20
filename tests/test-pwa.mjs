@@ -150,6 +150,8 @@ try {
   assert.equal(await page.locator('article').count(), 1)
   await page.fill('.search input', '#домены #халява')
   assert.equal(await page.locator('article').count(), 1)
+  await page.fill('.search input', 'халява image')
+  assert.equal(await page.locator('article').count(), 1)
   await page.fill('.search input', '#домены #тест')
   assert.equal(await page.locator('article').count(), 0)
   console.log('PASS mobile tag save, reload, click and combined search')

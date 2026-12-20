@@ -192,29 +192,7 @@ function render() {
     k = new Set(items.map((it) => it.category)).size
   let html
   if (query.trim()) {
-    const q = query.toLowerCase().trim()
-    html =
-      '<h2>Результаты поиска</h2>' +
-      grid(
-        items.filter((it) =>
-          q.startsWith('#')
-            ? q.split(/\s+/).every((t) => it.tags?.includes(t.replace(/^#/, '')))
-            : [
-                it.title,
-                it.desc,
-                it.note,
-                it.category,
-                it.source,
-                it.url,
-                it.repository,
-                it.postText,
-                ...(it.tags || [])
-              ]
-                .join(' ')
-                .toLowerCase()
-                .includes(q)
-        )
-      )
+    html = '<h2>Результаты поиска</h2>' + grid(searchShelf(items, query), viewMode === 'list')
   } else if (!page) {
     const inbox = filter(1).length,
       inProgress = items.filter((x) => x.state === 'В процессе')

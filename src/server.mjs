@@ -1,3 +1,4 @@
+import '../public/js/search.js'
 import { createBot } from './bot.mjs'
 import { enrich, steamListing } from './core/enrich.mjs'
 import { classify, tagsOf } from './core/classify.mjs'
@@ -503,40 +504,31 @@ const botOwner = { id: 1 }
 function searchOwnItems(uid, raw, max = 6) {
   const q = String(raw || '')
     .trim()
-    .slice(0, 120)
-  const lower = q.toLowerCase()
-  const rows = sql('SELECT id,body FROM items WHERE uid=? ORDER BY id DESC').all(uid)
-  const out = []
-  for (const r of rows) {
-    const it = classify(JSON.parse(r.body), true)
-    const matched = !lower
-      ? true
-      : lower.startsWith('cat:')
-        ? it.category.toLowerCase() === lower.slice(4)
-        : lower.startsWith('#')
-          ? lower.split(/\s+/).every((t) => it.tags?.includes(t.replace(/^#/, '')))
-          : [
-              it.title,
-              it.desc,
-              it.note,
-              it.category,
-              it.price,
-              it.source,
-              it.url,
-              it.productUrl,
-              it.repository,
-              it.postText,
-              ...(it.tags || [])
-            ]
-              .join(' ')
-              .toLowerCase()
-              .includes(lower)
-    if (matched) {
-      out.push({ ...it, id: r.id })
-      if (out.length >= max) break
-    }
+    .slice(0, 256)
+  const items = sql('SELECT id,body FROM items WHERE uid=? ORDER BY id DESC')
+    .all(uid)
+    .map((r) => ({ ...classify(JSON.parse(r.body), true), id: r.id }))
+  if (q.startsWith('cat:'))
+    return items.filter((it) => it.category.toLowerCase() === q.slice(4).toLowerCase()).slice(0, max)
+  return searchShelf(items, q).slice(0, max)
+}
+
+// A Telegram query arrives on each keystroke. Reuse recent results without extending expiry.
+const recentLinks = new Map()
+function botShare(id, inline = false) {
+  if (
+    !/^https:\/\//i.test(lastOrigin) ||
+    /^https:\/\/(localhost|127\.[\d.]+|\[::1\]|0\.0\.0\.0)(:|$)/i.test(lastOrigin)
+  )
+    return { url: '' }
+  const recent = recentLinks.get(id)
+  if (inline && recent?.until > Date.now() && recent.origin === lastOrigin) return recent.link
+  const link = createShare(id, botOwner.id)
+  if (inline) {
+    if (recentLinks.size >= 200) recentLinks.delete(recentLinks.keys().next().value)
+    recentLinks.set(id, { link, until: Date.now() + 60000, origin: lastOrigin })
   }
-  return out
+  return link
 }
 const bot = createBot({
   db,
@@ -544,7 +536,7 @@ const bot = createBot({
   fail,
   save: (card) => saveItem(card, botOwner),
   search: (q, max) => searchOwnItems(botOwner.id, q, max),
-  share: (itemId) => createShare(itemId, botOwner.id),
+  share: botShare,
   processCard: async (source, shot) => {
     const ai = !!currentKey(botOwner)
     if (!source && !ai) return { status: 'Без ИИ · укажи название ответом на карточку' }
@@ -605,6 +597,7 @@ for (const f of [
   'js/router.js',
   'js/share.js',
   'js/app.js',
+  'js/search.js',
   'js/library.js',
   'js/editor.js',
   'js/bot.js',

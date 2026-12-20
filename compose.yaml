@@ -8,6 +8,7 @@ services:
     ports:
       - "${SHELLF_HOST:-127.0.0.1}:${SHELLF_PORT:-4190}:4190"
     environment:
+      PUBLIC_URL: "${PUBLIC_URL:-}"
       SECURE_COOKIE: "${SECURE_COOKIE:-1}"
     volumes:
       - "${SHELLF_DATA:-shellf-data}:/data"
