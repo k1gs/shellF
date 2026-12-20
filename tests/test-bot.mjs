@@ -105,10 +105,41 @@ await handle({ inline_query: { id: 'iq-ok', from: { id: 7 }, query: 'Зубна�
 assert.equal(calls.at(-1).body.results.length, 1)
 assert.equal(calls.at(-1).body.results[0].title, 'Зубная паста')
 assert(!calls.at(-1).body.results[0].input_message_content.message_text.includes('Взять завтра'))
-assert.match(
-  calls.at(-1).body.results[0].input_message_content.message_text,
-  /https:\/\/shelf\.example\/s\/tok-1/
+const result = calls.at(-1).body.results[0]
+assert.equal(result.reply_markup.inline_keyboard[0][0].url, 'https://shelf.example/s/tok-1')
+const { message_text: text, entities } = result.input_message_content
+assert(!text.includes('https://'))
+assert.match(text, /\n\nОписание/)
+assert.deepEqual(
+  entities.map(({ type, offset, length }) => [type, text.slice(offset, offset + length)]),
+  [
+    ['bold', 'Зубная паста'],
+    ['italic', 'Товары  ·  399 ₸']
+  ]
 )
+const inlinePhoto = async (cover) => {
+  const run = botSession({
+    owner: () => 7,
+    active: () => true,
+    search: () => [{ ...saved[0], hasShot: true, cover, desc: '📷'.repeat(700) }],
+    share: () => ({ url: 'https://shelf.example/s/photo' }),
+    call: async (_, body) => body.results[0]
+  })
+  return run({ inline_query: { id: 'photo', from: { id: 7 }, query: '' } })
+}
+const shotResult = await inlinePhoto('')
+assert.equal(shotResult.type, 'photo')
+assert.match(shotResult.title, /Скриншот/)
+assert.equal(shotResult.photo_url, 'https://shelf.example/s/photo/shot')
+assert.equal(shotResult.reply_markup.inline_keyboard[0][0].url, 'https://shelf.example/s/photo')
+assert(!shotResult.input_message_content)
+assert(shotResult.caption.length <= 1024 && shotResult.caption.isWellFormed())
+assert(!shotResult.caption.includes('Взять завтра'))
+assert.deepEqual(shotResult.caption_entities, entities)
+const jpg = 'https://example.org/cover.jpg?v=1'
+assert.equal((await inlinePhoto(jpg)).photo_url, jpg)
+const png = 'https://example.org/cover.png'
+assert.equal((await inlinePhoto(png)).input_message_content.link_preview_options.url, png)
 await handle(message(7, '/shelf'))
 const shelfMsg = calls.length
 await handle(button(7, shelfMsg, 'browse:recent'))

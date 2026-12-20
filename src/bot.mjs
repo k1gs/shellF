@@ -1,6 +1,45 @@
 import { randomBytes } from 'node:crypto'
 import { protectKey, restoreKey } from './core/vault.mjs'
 
+function inlineCard(item, url) {
+  const title = (item.title || 'Без названия').slice(0, 180)
+  const meta = [item.category, item.price].filter(Boolean).join('  ·  ')
+  const tags = item.tags?.map((tag) => '#' + tag.replace(/[\s-]+/g, '_')).join('  ')
+  const entities = [{ type: 'bold', offset: 0, length: title.length }]
+  if (meta) entities.push({ type: 'italic', offset: title.length + 1, length: meta.length })
+  const text = [[title, meta].filter(Boolean).join('\n'), item.desc?.trim().slice(0, 2400), tags]
+    .filter(Boolean)
+    .join('\n\n')
+  const reply_markup = {
+    inline_keyboard: [[{ text: 'Открыть в shellF  ↗  ·  7 дней', url }]]
+  }
+  const cover = /^https:\/\//i.test(item.cover) ? item.cover : ''
+  const photo = cover || (item.hasShot ? url + '/shot' : '')
+  // Inline photos require JPEG. Other cover formats can use a Telegram link preview.
+  if (photo && (!cover || /\.jpe?g(?:[?#]|$)/i.test(cover))) {
+    return {
+      type: 'photo',
+      photo_url: photo,
+      thumbnail_url: photo,
+      caption: text.length > 1024 ? text.slice(0, 1023).replace(/[\uD800-\uDBFF]$/, '') + '…' : text,
+      caption_entities: entities,
+      reply_markup
+    }
+  }
+  return {
+    type: 'article',
+    ...(cover ? { thumbnail_url: cover } : {}),
+    input_message_content: {
+      message_text: text,
+      entities,
+      link_preview_options: cover
+        ? { url: cover, prefer_large_media: true, show_above_text: true }
+        : { is_disabled: true }
+    },
+    reply_markup
+  }
+}
+
 export function telegramApi(token, signal, request = fetch) {
   return async (method, body = {}) => {
     const timed = AbortSignal.any([signal, AbortSignal.timeout(method === 'getUpdates' ? 35000 : 12000)])
@@ -160,22 +199,14 @@ export function botSession({
       const results = hits.map((it, idx) => {
         const link = share?.(it.id, true)?.url
         if (!link) return null
-        const messageText = [
-          it.title,
-          [it.category, it.price].filter(Boolean).join(' · '),
-          it.desc,
-          it.tags?.length && it.tags.map((t) => '#' + t).join(' ')
-        ]
-          .filter(Boolean)
-          .join('\n')
-          .slice(0, 3500)
         return {
-          type: 'article',
           id: String(it.id ?? idx),
-          title: String(it.title || 'Без названия').slice(0, 120),
+          title: ((it.hasShot && !it.cover ? '📷 Скриншот · ' : '') + (it.title || 'Без названия')).slice(
+            0,
+            120
+          ),
           description: [it.category, it.price, it.desc || it.note].filter(Boolean).join(' · ').slice(0, 180),
-          ...(/^https:\/\//i.test(it.cover) ? { thumbnail_url: it.cover } : {}),
-          input_message_content: { message_text: messageText + '\nОткрыть в shellF · 7 дней\n' + link }
+          ...inlineCard(it, link)
         }
       })
       return call('answerInlineQuery', {

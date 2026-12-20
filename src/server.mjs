@@ -505,9 +505,11 @@ function searchOwnItems(uid, raw, max = 6) {
   const q = String(raw || '')
     .trim()
     .slice(0, 256)
-  const items = sql('SELECT id,body FROM items WHERE uid=? ORDER BY id DESC')
+  const items = sql(
+    'SELECT id,body,EXISTS(SELECT 1 FROM shots WHERE item=items.id) AS attached FROM items WHERE uid=? ORDER BY id DESC'
+  )
     .all(uid)
-    .map((r) => ({ ...classify(JSON.parse(r.body), true), id: r.id }))
+    .map((r) => ({ ...classify(JSON.parse(r.body), true), id: r.id, hasShot: !!r.attached }))
   if (q.startsWith('cat:'))
     return items.filter((it) => it.category.toLowerCase() === q.slice(4).toLowerCase()).slice(0, max)
   return searchShelf(items, q).slice(0, max)
