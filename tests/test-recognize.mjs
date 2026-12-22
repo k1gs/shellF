@@ -88,6 +88,7 @@ const vertexCalls = []
 const vertexRes = await recognize({
   post: 'Утилита LocalSend для локальной передачи файлов без облака.',
   key: 'AQ.Ab8RN6TestVertexExpressKey1234567890',
+  endpoint: 'vertex',
   active: () => true,
   routerError: (n) => 'HTTP ' + n,
   request: async (url, opts) => {

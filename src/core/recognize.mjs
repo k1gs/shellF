@@ -127,10 +127,10 @@ function decode(content, image) {
     return { issue: 'Неверный JSON' }
   }
 }
-export function aiProvider(key) {
+export function aiProvider(key, endpoint = '') {
   if (typeof key !== 'string') return ''
   const k = key.trim()
-  if (/^AQ\.[\w.-]{20,512}$/.test(k)) return 'vertex'
+  if (/^AQ\.[\w.-]{20,512}$/.test(k)) return endpoint === 'vertex' ? 'vertex' : 'gemini'
   if (/^AIza[\w-]{20,256}$/.test(k)) return 'gemini'
   if (/^sk-or-[\w.-]{12,512}$/.test(k)) return 'openrouter'
   return ''
@@ -248,6 +248,7 @@ export async function recognize({
   image,
   key,
   model = '',
+  endpoint = '',
   routerError,
   active,
   request = fetch
@@ -256,7 +257,7 @@ export async function recognize({
     .filter(Boolean)
     .join('\n')
   const selectedModel = typeof model === 'string' ? model.trim() : ''
-  const provider = aiProvider(key)
+  const provider = aiProvider(key, endpoint)
   if (provider === 'gemini' || provider === 'vertex') {
     return recognizeGemini({
       prompt,

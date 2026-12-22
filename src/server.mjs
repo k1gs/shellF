@@ -44,9 +44,11 @@ const envKey = env.GEMINI_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim() || '
   derive = promisify(scrypt)
 let savedKey = '',
   savedModel = sql('SELECT v FROM settings WHERE k=?').get('ai_model')?.v || '',
+  savedEndpoint = sql('SELECT v FROM settings WHERE k=?').get('ai_endpoint')?.v || '',
   keyVersion = 0,
   unreadable = false
 const currentModel = (user) => (user?.id === 1 ? savedModel || envModel : '')
+const currentEndpoint = (user) => (user?.id === 1 ? savedEndpoint : '')
 const existing = sql('SELECT sealed FROM router_secret WHERE owner=1').get()
 if (existing) {
   try {
@@ -79,6 +81,40 @@ function routerError(status, provider = 'openrouter') {
     }[status] || 'OpenRouter недоступен'
   )
 }
+async function probeKey(candidate, targetProvider, checkModel) {
+  if (targetProvider === 'vertex') {
+    const response = await fetch(
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/' +
+        encodeURIComponent(checkModel) +
+        ':countTokens',
+      {
+        method: 'POST',
+        headers: { 'x-goog-api-key': candidate, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }] }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000)
+      }
+    )
+    const info = await response.json().catch(() => null)
+    return { response, info, valid: response.ok && Number.isInteger(info?.totalTokens) }
+  }
+  if (targetProvider === 'gemini') {
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
+      headers: { 'x-goog-api-key': candidate },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000)
+    })
+    const info = await response.json().catch(() => null)
+    return { response, info, valid: response.ok && Array.isArray(info?.models) }
+  }
+  const response = await fetch('https://openrouter.ai/api/v1/key', {
+    headers: { Authorization: 'Bearer ' + candidate },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000)
+  })
+  const info = await response.json().catch(() => null)
+  return { response, info, valid: response.ok && !!info?.data }
+}
 async function configureRouter(body, user) {
   if (user?.id !== 1) fail('Только для владельца', 403)
   if (body.action === 'model') {
@@ -89,50 +125,36 @@ async function configureRouter(body, user) {
     savedModel = m
     return {
       configured: !!currentKey(user),
-      provider: aiProvider(currentKey(user)),
+      provider: aiProvider(currentKey(user), currentEndpoint(user)),
       model: currentModel(user)
     }
   }
   if (body.action === 'remove') {
     keyVersion++
     sql('DELETE FROM router_secret WHERE owner=1').run()
+    sql('DELETE FROM settings WHERE k=?').run('ai_endpoint')
     unreadable = false
     savedKey = ''
+    savedEndpoint = ''
     return { configured: !!envKey, provider: aiProvider(envKey), model: currentModel(user) }
   }
   limit('router-check', 8)
   const candidate = body.action === 'check' ? currentKey(user) : String(body.key || '').trim()
-  const provider = aiProvider(candidate)
+  let provider = aiProvider(candidate, body.action === 'check' ? currentEndpoint(user) : '')
   if (!provider) fail('Проверь формат ключа (AIza… / AQ.… для Gemini или sk-or-… для OpenRouter)')
   const checkModel = currentModel(user) || 'gemini-2.5-flash'
   const version = ++keyVersion
-  let response
+  let result
   try {
-    response =
-      provider === 'vertex'
-        ? await fetch(
-            'https://aiplatform.googleapis.com/v1/publishers/google/models/' +
-              encodeURIComponent(checkModel) +
-              ':countTokens',
-            {
-              method: 'POST',
-              headers: { 'x-goog-api-key': candidate, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }] }),
-              redirect: 'error',
-              signal: AbortSignal.timeout(10000)
-            }
-          )
-        : provider === 'gemini'
-          ? await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
-              headers: { 'x-goog-api-key': candidate },
-              redirect: 'error',
-              signal: AbortSignal.timeout(10000)
-            })
-          : await fetch('https://openrouter.ai/api/v1/key', {
-              headers: { Authorization: 'Bearer ' + candidate },
-              redirect: 'error',
-              signal: AbortSignal.timeout(10000)
-            })
+    result = await probeKey(candidate, provider, checkModel)
+    if (!result.valid && candidate.startsWith('AQ.') && [400, 401, 403].includes(result.response.status)) {
+      const alt = provider === 'gemini' ? 'vertex' : 'gemini'
+      const retry = await probeKey(candidate, alt, checkModel)
+      if (retry.valid) {
+        result = retry
+        provider = alt
+      }
+    }
   } catch {
     fail(
       provider === 'gemini' || provider === 'vertex'
@@ -141,26 +163,32 @@ async function configureRouter(body, user) {
       503
     )
   }
-  if (!response.ok) fail(routerError(response.status, provider))
-  const info = await response.json().catch(() => null)
-  const valid =
-    provider === 'vertex'
-      ? Number.isInteger(info?.totalTokens)
-      : provider === 'gemini'
-        ? Array.isArray(info?.models)
-        : !!info?.data
-  if (!valid || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
+  if (!result.response.ok) {
+    const detail = result.info?.error?.message
+    fail(
+      routerError(result.response.status, provider) +
+        (typeof detail === 'string' && detail.length < 180 ? ' · ' + detail : '')
+    )
+  }
+  if (!result.valid || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
   if (body.action !== 'check') {
     try {
       const sealed = protectKey(candidate, dir)
       sql('INSERT OR REPLACE INTO router_secret VALUES(1,?)').run(sealed)
+      if (provider === 'vertex' || provider === 'gemini') {
+        sql('INSERT OR REPLACE INTO settings VALUES(?,?)').run('ai_endpoint', provider)
+        savedEndpoint = provider
+      } else {
+        sql('DELETE FROM settings WHERE k=?').run('ai_endpoint')
+        savedEndpoint = ''
+      }
     } catch {
       fail('Не удалось сохранить ключ на сервере. Проверь доступ к хранилищу.', 500)
     }
     savedKey = candidate
     unreadable = false
   }
-  const left = provider === 'openrouter' ? info.data.free_model_daily_requests?.remaining : null
+  const left = provider === 'openrouter' ? result.info.data.free_model_daily_requests?.remaining : null
   return {
     configured: true,
     provider,
@@ -369,6 +397,7 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
       image,
       key,
       model: currentModel(user),
+      endpoint: currentEndpoint(user),
       routerError,
       active: () => currentKey(user) === key
     })
@@ -811,7 +840,7 @@ createServer(async (req, res) => {
         setup: !ownerExists(),
         bot: user?.id === 1 ? bot.state() : undefined,
         ai: !!currentKey(user),
-        aiProvider: aiProvider(currentKey(user)),
+        aiProvider: aiProvider(currentKey(user), currentEndpoint(user)),
         aiModel: currentModel(user),
         saved: user?.id === 1 && !!savedKey,
         unreadable: user?.id === 1 && unreadable,
