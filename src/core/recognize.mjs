@@ -130,6 +130,7 @@ function decode(content, image) {
 export function aiProvider(key) {
   if (typeof key !== 'string') return ''
   const k = key.trim()
+  if (/^AQ\.[\w.-]{20,512}$/.test(k)) return 'vertex'
   if (/^AIza[\w-]{20,256}$/.test(k)) return 'gemini'
   if (/^sk-or-[\w.-]{12,512}$/.test(k)) return 'openrouter'
   return ''
@@ -145,8 +146,12 @@ const geminiSchema = {
     tags: { type: 'ARRAY', items: { type: 'STRING' } }
   }
 }
-async function recognizeGemini({ prompt, post, readme, image, key, routerError, active, request }) {
+async function recognizeGemini({ prompt, post, readme, image, key, provider, routerError, active, request }) {
   const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+  const endpointBase =
+    provider === 'vertex'
+      ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/'
+      : 'https://generativelanguage.googleapis.com/v1beta/models/'
   const system = instruction
   let systemText = system
   const hasText = post.trim().length >= 30 || Boolean(readme)
@@ -174,16 +179,13 @@ async function recognizeGemini({ prompt, post, readme, image, key, routerError, 
           ...(i ? {} : { responseSchema: geminiSchema })
         }
       }
-      const res = await request(
-        'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
-        {
-          method: 'POST',
-          headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          redirect: 'error',
-          signal: AbortSignal.timeout(useImage ? 45000 : 20000)
-        }
-      )
+      const res = await request(endpointBase + model + ':generateContent', {
+        method: 'POST',
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: AbortSignal.timeout(useImage ? 45000 : 20000)
+      })
       row.http = res.status
       const data = await res.json().catch(() => null)
       const err = data?.error
@@ -233,8 +235,9 @@ export async function recognize({ post, readme, image, key, routerError, active,
   const prompt = ['Составь карточку.', post.slice(0, 5000), readme && 'README\n' + readme]
     .filter(Boolean)
     .join('\n')
-  if (aiProvider(key) === 'gemini') {
-    return recognizeGemini({ prompt, post, readme, image, key, routerError, active, request })
+  const provider = aiProvider(key)
+  if (provider === 'gemini' || provider === 'vertex') {
+    return recognizeGemini({ prompt, post, readme, image, key, provider, routerError, active, request })
   }
   const system = { role: 'system', content: instruction }
   const hasText = post.trim().length >= 30 || Boolean(readme)

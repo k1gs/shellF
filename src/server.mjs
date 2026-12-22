@@ -54,15 +54,15 @@ if (existing) {
 }
 const currentKey = (user) => (user?.id === 1 ? savedKey || envKey : '')
 function routerError(status, provider = 'openrouter') {
-  if (provider === 'gemini') {
+  if (provider === 'gemini' || provider === 'vertex') {
     return (
       {
         400: 'Ключ Gemini отклонён или регион не поддерживается',
         401: 'Ключ Gemini отклонён или отозван',
-        403: 'Доступ запрещён настройками Google AI Studio',
+        403: 'Доступ запрещён настройками Google AI / Vertex AI',
         404: 'Модель Gemini не найдена',
-        429: 'Лимит Google AI Studio исчерпан. Попробуй позже'
-      }[status] || 'Google AI Studio недоступен'
+        429: 'Лимит Google AI исчерпан. Попробуй позже'
+      }[status] || 'Google AI недоступен'
     )
   }
   return (
@@ -87,33 +87,49 @@ async function configureRouter(body, user) {
   limit('router-check', 8)
   const candidate = body.action === 'check' ? currentKey(user) : String(body.key || '').trim()
   const provider = aiProvider(candidate)
-  if (!provider) fail('Проверь формат ключа (AIza… для Google AI Studio или sk-or-… для OpenRouter)')
+  if (!provider) fail('Проверь формат ключа (AIza… / AQ.… для Gemini или sk-or-… для OpenRouter)')
   const version = ++keyVersion
   let response
   try {
     response =
-      provider === 'gemini'
-        ? await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
-            headers: { 'x-goog-api-key': candidate },
-            redirect: 'error',
-            signal: AbortSignal.timeout(10000)
-          })
-        : await fetch('https://openrouter.ai/api/v1/key', {
-            headers: { Authorization: 'Bearer ' + candidate },
-            redirect: 'error',
-            signal: AbortSignal.timeout(10000)
-          })
+      provider === 'vertex'
+        ? await fetch(
+            'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:countTokens',
+            {
+              method: 'POST',
+              headers: { 'x-goog-api-key': candidate, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }] }),
+              redirect: 'error',
+              signal: AbortSignal.timeout(10000)
+            }
+          )
+        : provider === 'gemini'
+          ? await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+              headers: { 'x-goog-api-key': candidate },
+              redirect: 'error',
+              signal: AbortSignal.timeout(10000)
+            })
+          : await fetch('https://openrouter.ai/api/v1/key', {
+              headers: { Authorization: 'Bearer ' + candidate },
+              redirect: 'error',
+              signal: AbortSignal.timeout(10000)
+            })
   } catch {
     fail(
-      provider === 'gemini'
-        ? 'Не удалось связаться с Google AI Studio. Проверь соединение.'
+      provider === 'gemini' || provider === 'vertex'
+        ? 'Не удалось связаться с Google AI. Проверь соединение.'
         : 'Не удалось связаться с OpenRouter. Проверь соединение.',
       503
     )
   }
   if (!response.ok) fail(routerError(response.status, provider))
   const info = await response.json().catch(() => null)
-  const valid = provider === 'gemini' ? !!info?.name : !!info?.data
+  const valid =
+    provider === 'vertex'
+      ? Number.isInteger(info?.totalTokens)
+      : provider === 'gemini'
+        ? !!info?.name
+        : !!info?.data
   if (!valid || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
   if (body.action !== 'check') {
     try {
@@ -333,7 +349,7 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
     })
     diagnostics = result.diagnostics
     if (result.card) {
-      const aiName = aiProvider(key) === 'gemini' ? 'Gemini' : 'OpenRouter'
+      const aiName = ['gemini', 'vertex'].includes(aiProvider(key)) ? 'Gemini' : 'OpenRouter'
       return {
         ...extra,
         ...result.card,

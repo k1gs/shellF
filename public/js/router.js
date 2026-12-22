@@ -1,21 +1,24 @@
 function routerPanel() {
-  const isGemini = data.aiProvider === 'gemini'
-  const providerTitle = isGemini
-    ? 'Google AI Studio (Gemini)'
-    : data.ai
-      ? 'OpenRouter'
-      : 'ИИ (Gemini / OpenRouter)'
+  const isGemini = data.aiProvider === 'gemini' || data.aiProvider === 'vertex'
+  const providerTitle =
+    data.aiProvider === 'vertex'
+      ? 'Vertex AI Express (Gemini)'
+      : isGemini
+        ? 'Google AI Studio (Gemini)'
+        : data.ai
+          ? 'OpenRouter'
+          : 'ИИ (Gemini / OpenRouter)'
   const modelLine = isGemini
     ? 'Модели <b>gemini-2.5-flash</b> → <b>gemini-2.5-flash-lite</b> · доступ только владельцу'
     : data.ai
       ? 'Модель <b>openrouter/free</b> · доступ только владельцу'
-      : 'Поддерживаются <b>Google AI Studio</b> (<code>AIza…</code>) и <b>OpenRouter</b> (<code>sk-or-…</code>) · доступ только владельцу'
+      : 'Поддерживаются <b>Google AI / Vertex</b> (<code>AIza…</code>, <code>AQ.…</code>) и <b>OpenRouter</b> (<code>sk-or-…</code>) · доступ только владельцу'
   return `<div class="routerPanel">
  <h3>${providerTitle} <small>${data.unreadable ? 'Не удалось прочитать ключ. Введи его заново' : data.ai ? (data.saved ? 'Ключ сохранён' : 'Ключ из окружения') : 'Не подключён'}</small></h3>
  <p>${modelLine}</p>
  <form id="routerForm" autocomplete="off" method="dialog">
  <label for="routerKey">${data.ai ? 'Заменить ключ' : 'API-ключ'}</label>
- <input id="routerKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" required maxlength="512" placeholder="AIza… или sk-or-v1-…">
+ <input id="routerKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" required maxlength="512" placeholder="AQ.… / AIza… / sk-or-v1-…">
  <p>Ключ сохраняется на сервере в зашифрованном виде. Вставленные картинки автоматически отправляются выбранному провайдеру. Личные заметки остаются в shellF.</p>
  <div class="actions"><button class="primary">Проверить и сохранить</button>
  ${data.ai ? btn('checkKey', 'refresh-cw', 'Проверить') : ''}

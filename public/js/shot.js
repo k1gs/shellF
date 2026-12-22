@@ -343,7 +343,9 @@ document.addEventListener('paste', (e) => {
     toast('Вставь токен в Настройки → Telegram')
     return
   }
-  if (/sk-or-(?:v1-)?[\w.-]{12,}|AIza[\w-]{20,}/.test(e.clipboardData.getData('text/plain'))) {
+  if (
+    /sk-or-(?:v1-)?[\w.-]{12,}|AIza[\w-]{20,}|AQ\.[\w.-]{20,}/.test(e.clipboardData.getData('text/plain'))
+  ) {
     e.preventDefault()
     toast('Вставь ключ в Настройки → ИИ')
     return

@@ -84,6 +84,25 @@ assert.match(geminiCalls[0].url, /gemini-2\.5-flash:generateContent$/)
 assert.match(geminiCalls[1].url, /gemini-2\.5-flash-lite:generateContent$/)
 assert.equal(geminiCalls[0].headers['x-goog-api-key'], 'AIzaSyTestKey12345678901234567890')
 assert.equal(geminiCalls[0].body.contents[0].parts[1].inlineData.mimeType, 'image/jpeg')
+const vertexCalls = []
+const vertexRes = await recognize({
+  post: 'Утилита LocalSend для локальной передачи файлов без облака.',
+  key: 'AQ.Ab8RN6TestVertexExpressKey1234567890',
+  active: () => true,
+  routerError: (n) => 'HTTP ' + n,
+  request: async (url, opts) => {
+    vertexCalls.push({ url, headers: opts.headers })
+    return Response.json({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(card) }] } }]
+    })
+  }
+})
+assert.equal(vertexRes.card.title, 'LocalSend')
+assert.match(
+  vertexCalls[0].url,
+  /^https:\/\/aiplatform\.googleapis\.com\/v1\/publishers\/google\/models\/gemini-2\.5-flash:generateContent$/
+)
+assert.equal(vertexCalls[0].headers['x-goog-api-key'], 'AQ.Ab8RN6TestVertexExpressKey1234567890')
 console.log('PASS structured cards, empty, malformed, length, nested errors, bounded retries')
 import { safeCover, matchesGame } from '../src/sources/covers.mjs'
 import {
