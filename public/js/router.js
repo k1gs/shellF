@@ -1,16 +1,27 @@
 function routerPanel() {
+  const isGemini = data.aiProvider === 'gemini'
+  const providerTitle = isGemini
+    ? 'Google AI Studio (Gemini)'
+    : data.ai
+      ? 'OpenRouter'
+      : 'ИИ (Gemini / OpenRouter)'
+  const modelLine = isGemini
+    ? 'Модели <b>gemini-2.5-flash</b> → <b>gemini-2.5-flash-lite</b> · доступ только владельцу'
+    : data.ai
+      ? 'Модель <b>openrouter/free</b> · доступ только владельцу'
+      : 'Поддерживаются <b>Google AI Studio</b> (<code>AIza…</code>) и <b>OpenRouter</b> (<code>sk-or-…</code>) · доступ только владельцу'
   return `<div class="routerPanel">
- <h3>OpenRouter <small>${data.unreadable ? 'Не удалось прочитать ключ. Введи его заново' : data.ai ? (data.saved ? 'Ключ сохранён' : 'Ключ из окружения') : 'Не подключён'}</small></h3>
- <p>Модель <b>openrouter/free</b> · доступ только владельцу</p>
+ <h3>${providerTitle} <small>${data.unreadable ? 'Не удалось прочитать ключ. Введи его заново' : data.ai ? (data.saved ? 'Ключ сохранён' : 'Ключ из окружения') : 'Не подключён'}</small></h3>
+ <p>${modelLine}</p>
  <form id="routerForm" autocomplete="off" method="dialog">
  <label for="routerKey">${data.ai ? 'Заменить ключ' : 'API-ключ'}</label>
- <input id="routerKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" required maxlength="512" placeholder="sk-or-v1-…">
- <p>Ключ сохраняется на сервере в зашифрованном виде. Вставленные картинки автоматически отправляются в OpenRouter. Личные заметки остаются в shellF.</p>
+ <input id="routerKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" required maxlength="512" placeholder="AIza… или sk-or-v1-…">
+ <p>Ключ сохраняется на сервере в зашифрованном виде. Вставленные картинки автоматически отправляются выбранному провайдеру. Личные заметки остаются в shellF.</p>
  <div class="actions"><button class="primary">Проверить и сохранить</button>
  ${data.ai ? btn('checkKey', 'refresh-cw', 'Проверить') : ''}
  ${data.saved || data.unreadable ? btn('removeKey', 'trash-2', 'Удалить ключ') : ''}</div>
  </form><div id="routerStatus" role="status"></div>
- ${data.ai ? '<hr><p>Тест отправит в OpenRouter два примера про LocalSend и Obsidian. До 4 бесплатных запросов с учётом повторов. Библиотека не используется.</p>' + btn('testRouter', 'flask-conical', 'Проверить пост и скриншот', 'soft') + '<div id="examples" aria-live="polite"></div>' : ''}
+ ${data.ai ? '<hr><p>Тест отправит два примера про LocalSend и Obsidian. До 4 запросов с учётом повторов. Библиотека не используется.</p>' + btn('testRouter', 'flask-conical', 'Проверить пост и скриншот', 'soft') + '<div id="examples" aria-live="polite"></div>' : ''}
  </div>`
 }
 function connectRouter() {
@@ -94,7 +105,7 @@ function connectRouter() {
           row.textContent = name + ' · Обработка…'
           try {
             const r = await api('analyze', { ...payload, ai: true })
-            const success = r.status.startsWith('Описание от OpenRouter')
+            const success = /^Описание от (?:OpenRouter|Gemini)/.test(r.status)
             row.textContent = [name, r.status, ...(success ? [r.title, r.category, r.desc] : [])]
               .filter(Boolean)
               .join(' · ')

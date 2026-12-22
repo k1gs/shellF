@@ -1,4 +1,5 @@
 import '../public/js/search.js'
+import { aiProvider } from './core/recognize.mjs'
 import { createBot } from './bot.mjs'
 import { enrich, steamListing } from './core/enrich.mjs'
 import { classify, tagsOf } from './core/classify.mjs'
@@ -37,7 +38,7 @@ CREATE TRIGGER IF NOT EXISTS remove_shot AFTER DELETE ON items BEGIN DELETE FROM
 CREATE TRIGGER IF NOT EXISTS remove_share AFTER DELETE ON items BEGIN DELETE FROM shares WHERE item=OLD.id; END;`)
 const sql = (q) => db.prepare(q),
   token = () => randomBytes(24).toString('hex')
-const envKey = env.OPENROUTER_API_KEY?.trim(),
+const envKey = env.GEMINI_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim() || '',
   derive = promisify(scrypt)
 let savedKey = '',
   keyVersion = 0,
@@ -52,7 +53,18 @@ if (existing) {
   }
 }
 const currentKey = (user) => (user?.id === 1 ? savedKey || envKey : '')
-function routerError(status) {
+function routerError(status, provider = 'openrouter') {
+  if (provider === 'gemini') {
+    return (
+      {
+        400: 'Ключ Gemini отклонён или регион не поддерживается',
+        401: 'Ключ Gemini отклонён или отозван',
+        403: 'Доступ запрещён настройками Google AI Studio',
+        404: 'Модель Gemini не найдена',
+        429: 'Лимит Google AI Studio исчерпан. Попробуй позже'
+      }[status] || 'Google AI Studio недоступен'
+    )
+  }
   return (
     {
       401: 'Ключ отклонён или отозван',
@@ -70,26 +82,39 @@ async function configureRouter(body, user) {
     sql('DELETE FROM router_secret WHERE owner=1').run()
     unreadable = false
     savedKey = ''
-    return { configured: !!envKey }
+    return { configured: !!envKey, provider: aiProvider(envKey) }
   }
   limit('router-check', 8)
   const candidate = body.action === 'check' ? currentKey(user) : String(body.key || '').trim()
-  if (!candidate || candidate.length > 512 || !/^sk-or-[\w.-]{12,}$/.test(candidate))
-    fail('Проверь формат ключа OpenRouter')
+  const provider = aiProvider(candidate)
+  if (!provider) fail('Проверь формат ключа (AIza… для Google AI Studio или sk-or-… для OpenRouter)')
   const version = ++keyVersion
   let response
   try {
-    response = await fetch('https://openrouter.ai/api/v1/key', {
-      headers: { Authorization: 'Bearer ' + candidate },
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000)
-    })
+    response =
+      provider === 'gemini'
+        ? await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+            headers: { 'x-goog-api-key': candidate },
+            redirect: 'error',
+            signal: AbortSignal.timeout(10000)
+          })
+        : await fetch('https://openrouter.ai/api/v1/key', {
+            headers: { Authorization: 'Bearer ' + candidate },
+            redirect: 'error',
+            signal: AbortSignal.timeout(10000)
+          })
   } catch {
-    fail('Не удалось связаться с OpenRouter. Проверь соединение.', 503)
+    fail(
+      provider === 'gemini'
+        ? 'Не удалось связаться с Google AI Studio. Проверь соединение.'
+        : 'Не удалось связаться с OpenRouter. Проверь соединение.',
+      503
+    )
   }
-  if (!response.ok) fail(routerError(response.status))
+  if (!response.ok) fail(routerError(response.status, provider))
   const info = await response.json().catch(() => null)
-  if (!info?.data || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
+  const valid = provider === 'gemini' ? !!info?.name : !!info?.data
+  if (!valid || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
   if (body.action !== 'check') {
     try {
       const sealed = protectKey(candidate, dir)
@@ -100,8 +125,8 @@ async function configureRouter(body, user) {
     savedKey = candidate
     unreadable = false
   }
-  const left = info.data.free_model_daily_requests?.remaining
-  return { configured: true, remaining: Number.isInteger(left) ? left : null }
+  const left = provider === 'openrouter' ? info.data.free_model_daily_requests?.remaining : null
+  return { configured: true, provider, remaining: Number.isInteger(left) ? left : null }
 }
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status })
@@ -307,7 +332,8 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
       active: () => currentKey(user) === key
     })
     diagnostics = result.diagnostics
-    if (result.card)
+    if (result.card) {
+      const aiName = aiProvider(key) === 'gemini' ? 'Gemini' : 'OpenRouter'
       return {
         ...extra,
         ...result.card,
@@ -323,13 +349,14 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
         diagnostics,
         status:
           page?.provider === 'Steam'
-            ? 'Steam · перевод OpenRouter'
+            ? 'Steam · перевод ' + aiName
             : fromAddress
               ? 'По названию из ссылки · проверь модель и описание'
               : diagnostics.length > 1
-                ? 'Описание от OpenRouter со второй попытки'
-                : 'Описание от OpenRouter'
+                ? 'Описание от ' + aiName + ' со второй попытки'
+                : 'Описание от ' + aiName
       }
+    }
     status.push(diagnostics.at(-1)?.issue || 'Разбор отменён')
   }
   const summary = desc.replace(/\s+/g, ' ').trim()
@@ -743,6 +770,7 @@ createServer(async (req, res) => {
         setup: !ownerExists(),
         bot: user?.id === 1 ? bot.state() : undefined,
         ai: !!currentKey(user),
+        aiProvider: aiProvider(currentKey(user)),
         saved: user?.id === 1 && !!savedKey,
         unreadable: user?.id === 1 && unreadable,
         items: user

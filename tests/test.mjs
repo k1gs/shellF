@@ -110,6 +110,13 @@ try {
   }
   console.log('PASS offline Ozon fallback with and without AI')
   await call('router', { action: 'remove' }, guest, 403)
+  const geminiKey = 'AIzaSy' + 'x'.repeat(33)
+  const gemChecked = await call('router', { key: geminiKey }, owner)
+  assert.equal(gemChecked.provider, 'gemini')
+  assert.equal((await call('state', {}, owner)).aiProvider, 'gemini')
+  const gemCard = await call('analyze', { shot, ai: true }, owner)
+  assert.equal(gemCard.title, 'Image')
+  assert.match(gemCard.status, /Gemini/)
   await call('router', { action: 'remove' }, owner)
   await restart()
   assert.equal((await call('state', {}, owner)).ai, false)
