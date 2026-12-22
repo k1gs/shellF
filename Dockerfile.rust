@@ -1,0 +1,35 @@
+# Multi-stage Linux build for shellF (Rust backend + static PWA + local OCR assets)
+FROM rust:1-bookworm AS builder
+WORKDIR /build
+COPY rust/Cargo.toml rust/Cargo.lock* ./
+COPY rust/src ./src
+RUN cargo build --release
+
+FROM node:22-bookworm-slim AS ocr-assets
+WORKDIR /ocr
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ && mkdir -p /out/node_modules/tesseract.js/dist \
+             /out/node_modules/tesseract.js-core \
+             /out/node_modules/@tesseract.js-data/eng/4.0.0_best_int \
+             /out/node_modules/@tesseract.js-data/rus/4.0.0_best_int \
+ && cp node_modules/tesseract.js/dist/tesseract.min.js /out/node_modules/tesseract.js/dist/ \
+ && cp node_modules/tesseract.js/dist/worker.min.js /out/node_modules/tesseract.js/dist/ \
+ && cp node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js /out/node_modules/tesseract.js-core/ \
+ && cp node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz /out/node_modules/@tesseract.js-data/eng/4.0.0_best_int/ \
+ && cp node_modules/@tesseract.js-data/rus/4.0.0_best_int/rus.traineddata.gz /out/node_modules/@tesseract.js-data/rus/4.0.0_best_int/
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd -u 1000 -m -s /usr/sbin/nologin shellf \
+ && mkdir -p /app /data && chown shellf:shellf /app /data
+WORKDIR /app
+ENV HOST=0.0.0.0 PORT=4190 DATA_DIR=/data PREVIEW=0 SHELLF_ROOT=/app
+COPY --from=builder /build/target/release/shellf /app/shellf
+COPY public/ ./public/
+COPY --from=ocr-assets /out/node_modules/ ./node_modules/
+USER shellf
+EXPOSE 4190
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/bin/sh","-c","exec 3<>/dev/tcp/127.0.0.1/4190"]
+CMD ["/app/shellf"]

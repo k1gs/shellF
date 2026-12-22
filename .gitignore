@@ -10,3 +10,4 @@ shellf-test.png
 coverage/
 .DS_Store
 local/
+rust/target/
