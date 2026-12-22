@@ -11,7 +11,7 @@ function routerPanel() {
   const modelLine = data.aiModel
     ? 'Модель <b>' + esc(data.aiModel) + '</b> · доступ только владельцу'
     : isGemini
-      ? 'По умолчанию <b>gemini-2.5-flash</b> → <b>gemini-2.5-flash-lite</b> · доступ только владельцу'
+      ? 'По умолчанию <b>gemini-3.5-flash-lite</b> → <b>gemini-3.8-flash</b> · доступ только владельцу'
       : data.ai
         ? 'Модель <b>openrouter/free</b> · доступ только владельцу'
         : 'Поддерживаются <b>Google AI / Vertex</b> (<code>AIza…</code>, <code>AQ.…</code>) и <b>OpenRouter</b> (<code>sk-or-…</code>) · доступ только владельцу'

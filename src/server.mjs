@@ -142,7 +142,7 @@ async function configureRouter(body, user) {
   const candidate = body.action === 'check' ? currentKey(user) : String(body.key || '').trim()
   let provider = aiProvider(candidate, body.action === 'check' ? currentEndpoint(user) : '')
   if (!provider) fail('Проверь формат ключа (AIza… / AQ.… для Gemini или sk-or-… для OpenRouter)')
-  const checkModel = currentModel(user) || 'gemini-2.5-flash'
+  const checkModel = currentModel(user) || 'gemini-3.5-flash-lite'
   const version = ++keyVersion
   let result
   try {

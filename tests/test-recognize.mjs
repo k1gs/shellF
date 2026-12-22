@@ -80,8 +80,8 @@ const geminiRes = await recognize({
 })
 assert.equal(geminiRes.card.title, 'LocalSend')
 assert.equal(geminiCalls.length, 2)
-assert.match(geminiCalls[0].url, /gemini-2\.5-flash:generateContent$/)
-assert.match(geminiCalls[1].url, /gemini-2\.5-flash-lite:generateContent$/)
+assert.match(geminiCalls[0].url, /gemini-3\.5-flash-lite:generateContent$/)
+assert.match(geminiCalls[1].url, /gemini-3\.8-flash:generateContent$/)
 assert.equal(geminiCalls[0].headers['x-goog-api-key'], 'AIzaSyTestKey12345678901234567890')
 assert.equal(geminiCalls[0].body.contents[0].parts[1].inlineData.mimeType, 'image/jpeg')
 const vertexCalls = []
@@ -101,7 +101,7 @@ const vertexRes = await recognize({
 assert.equal(vertexRes.card.title, 'LocalSend')
 assert.match(
   vertexCalls[0].url,
-  /^https:\/\/aiplatform\.googleapis\.com\/v1\/publishers\/google\/models\/gemini-2\.5-flash:generateContent$/
+  /^https:\/\/aiplatform\.googleapis\.com\/v1\/publishers\/google\/models\/gemini-3\.5-flash-lite:generateContent$/
 )
 assert.equal(vertexCalls[0].headers['x-goog-api-key'], 'AQ.Ab8RN6TestVertexExpressKey1234567890')
 console.log('PASS structured cards, empty, malformed, length, nested errors, bounded retries')

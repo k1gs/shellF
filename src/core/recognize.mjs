@@ -158,7 +158,7 @@ async function recognizeGemini({
   active,
   request
 }) {
-  const models = customModel ? [customModel, customModel] : ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+  const models = customModel ? [customModel, customModel] : ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
   const endpointBase =
     provider === 'vertex'
       ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/'
