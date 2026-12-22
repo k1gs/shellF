@@ -28,6 +28,7 @@ mkdirSync(dir, { recursive: true })
 const db = new DatabaseSync(join(dir, 'polka.sqlite'))
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS router_secret(owner INTEGER PRIMARY KEY, sealed BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shots(item INTEGER PRIMARY KEY, jpeg BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,salt TEXT,hash BLOB);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER);
@@ -39,10 +40,13 @@ CREATE TRIGGER IF NOT EXISTS remove_share AFTER DELETE ON items BEGIN DELETE FRO
 const sql = (q) => db.prepare(q),
   token = () => randomBytes(24).toString('hex')
 const envKey = env.GEMINI_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim() || '',
+  envModel = env.AI_MODEL?.trim() || '',
   derive = promisify(scrypt)
 let savedKey = '',
+  savedModel = sql('SELECT v FROM settings WHERE k=?').get('ai_model')?.v || '',
   keyVersion = 0,
   unreadable = false
+const currentModel = (user) => (user?.id === 1 ? savedModel || envModel : '')
 const existing = sql('SELECT sealed FROM router_secret WHERE owner=1').get()
 if (existing) {
   try {
@@ -77,24 +81,39 @@ function routerError(status, provider = 'openrouter') {
 }
 async function configureRouter(body, user) {
   if (user?.id !== 1) fail('Только для владельца', 403)
+  if (body.action === 'model') {
+    const m = String(body.model || '').trim()
+    if (m && !/^[\w.:/-]{2,120}$/.test(m)) fail('Проверь формат названия модели')
+    if (m) sql('INSERT OR REPLACE INTO settings VALUES(?,?)').run('ai_model', m)
+    else sql('DELETE FROM settings WHERE k=?').run('ai_model')
+    savedModel = m
+    return {
+      configured: !!currentKey(user),
+      provider: aiProvider(currentKey(user)),
+      model: currentModel(user)
+    }
+  }
   if (body.action === 'remove') {
     keyVersion++
     sql('DELETE FROM router_secret WHERE owner=1').run()
     unreadable = false
     savedKey = ''
-    return { configured: !!envKey, provider: aiProvider(envKey) }
+    return { configured: !!envKey, provider: aiProvider(envKey), model: currentModel(user) }
   }
   limit('router-check', 8)
   const candidate = body.action === 'check' ? currentKey(user) : String(body.key || '').trim()
   const provider = aiProvider(candidate)
   if (!provider) fail('Проверь формат ключа (AIza… / AQ.… для Gemini или sk-or-… для OpenRouter)')
+  const checkModel = currentModel(user) || 'gemini-2.5-flash'
   const version = ++keyVersion
   let response
   try {
     response =
       provider === 'vertex'
         ? await fetch(
-            'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:countTokens',
+            'https://aiplatform.googleapis.com/v1/publishers/google/models/' +
+              encodeURIComponent(checkModel) +
+              ':countTokens',
             {
               method: 'POST',
               headers: { 'x-goog-api-key': candidate, 'Content-Type': 'application/json' },
@@ -104,7 +123,7 @@ async function configureRouter(body, user) {
             }
           )
         : provider === 'gemini'
-          ? await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+          ? await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
               headers: { 'x-goog-api-key': candidate },
               redirect: 'error',
               signal: AbortSignal.timeout(10000)
@@ -128,7 +147,7 @@ async function configureRouter(body, user) {
     provider === 'vertex'
       ? Number.isInteger(info?.totalTokens)
       : provider === 'gemini'
-        ? !!info?.name
+        ? Array.isArray(info?.models)
         : !!info?.data
   if (!valid || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
   if (body.action !== 'check') {
@@ -142,7 +161,12 @@ async function configureRouter(body, user) {
     unreadable = false
   }
   const left = provider === 'openrouter' ? info.data.free_model_daily_requests?.remaining : null
-  return { configured: true, provider, remaining: Number.isInteger(left) ? left : null }
+  return {
+    configured: true,
+    provider,
+    model: currentModel(user),
+    remaining: Number.isInteger(left) ? left : null
+  }
 }
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status })
@@ -344,6 +368,7 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
       readme,
       image,
       key,
+      model: currentModel(user),
       routerError,
       active: () => currentKey(user) === key
     })
@@ -787,6 +812,7 @@ createServer(async (req, res) => {
         bot: user?.id === 1 ? bot.state() : undefined,
         ai: !!currentKey(user),
         aiProvider: aiProvider(currentKey(user)),
+        aiModel: currentModel(user),
         saved: user?.id === 1 && !!savedKey,
         unreadable: user?.id === 1 && unreadable,
         items: user

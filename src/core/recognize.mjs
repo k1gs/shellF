@@ -146,8 +146,19 @@ const geminiSchema = {
     tags: { type: 'ARRAY', items: { type: 'STRING' } }
   }
 }
-async function recognizeGemini({ prompt, post, readme, image, key, provider, routerError, active, request }) {
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+async function recognizeGemini({
+  prompt,
+  post,
+  readme,
+  image,
+  key,
+  model: customModel,
+  provider,
+  routerError,
+  active,
+  request
+}) {
+  const models = customModel ? [customModel, customModel] : ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
   const endpointBase =
     provider === 'vertex'
       ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/'
@@ -231,13 +242,34 @@ async function recognizeGemini({ prompt, post, readme, image, key, provider, rou
   }
   return fallback ? { card: fallback, diagnostics } : { diagnostics }
 }
-export async function recognize({ post, readme, image, key, routerError, active, request = fetch }) {
+export async function recognize({
+  post,
+  readme,
+  image,
+  key,
+  model = '',
+  routerError,
+  active,
+  request = fetch
+}) {
   const prompt = ['Составь карточку.', post.slice(0, 5000), readme && 'README\n' + readme]
     .filter(Boolean)
     .join('\n')
+  const selectedModel = typeof model === 'string' ? model.trim() : ''
   const provider = aiProvider(key)
   if (provider === 'gemini' || provider === 'vertex') {
-    return recognizeGemini({ prompt, post, readme, image, key, provider, routerError, active, request })
+    return recognizeGemini({
+      prompt,
+      post,
+      readme,
+      image,
+      key,
+      model: selectedModel,
+      provider,
+      routerError,
+      active,
+      request
+    })
   }
   const system = { role: 'system', content: instruction }
   const hasText = post.trim().length >= 30 || Boolean(readme)
@@ -263,7 +295,7 @@ export async function recognize({ post, readme, image, key, routerError, active,
     const start = Date.now()
     try {
       const payload = {
-        model: 'openrouter/free',
+        model: selectedModel || 'openrouter/free',
         messages: attemptMessages,
         max_tokens: i ? 3000 : 2048,
         reasoning: { effort: 'none' },

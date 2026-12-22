@@ -17,7 +17,8 @@ globalThis.fetch = async (url, options) => {
   assert.equal(options.redirect, 'error')
   if (url.startsWith('https://generativelanguage.googleapis.com/')) {
     if (options.headers['x-goog-api-key'] !== fakeGemini) return new Response(null, { status: 401 })
-    if (url.endsWith('/models/gemini-2.5-flash')) return Response.json({ name: 'models/gemini-2.5-flash' })
+    if (url.includes('/v1beta/models?'))
+      return Response.json({ models: [{ name: 'models/gemini-2.5-flash' }] })
     const body = JSON.parse(options.body)
     const parts = body.contents[0].parts
     return Response.json({
