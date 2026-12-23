@@ -1,4 +1,5 @@
 import '../public/js/search.js'
+import { aiProvider } from './core/recognize.mjs'
 import { createBot } from './bot.mjs'
 import { enrich, steamListing } from './core/enrich.mjs'
 import { classify, tagsOf } from './core/classify.mjs'
@@ -27,6 +28,7 @@ mkdirSync(dir, { recursive: true })
 const db = new DatabaseSync(join(dir, 'polka.sqlite'))
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS router_secret(owner INTEGER PRIMARY KEY, sealed BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shots(item INTEGER PRIMARY KEY, jpeg BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,salt TEXT,hash BLOB);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER);
@@ -37,11 +39,16 @@ CREATE TRIGGER IF NOT EXISTS remove_shot AFTER DELETE ON items BEGIN DELETE FROM
 CREATE TRIGGER IF NOT EXISTS remove_share AFTER DELETE ON items BEGIN DELETE FROM shares WHERE item=OLD.id; END;`)
 const sql = (q) => db.prepare(q),
   token = () => randomBytes(24).toString('hex')
-const envKey = env.OPENROUTER_API_KEY?.trim(),
+const envKey = env.GEMINI_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim() || '',
+  envModel = env.AI_MODEL?.trim() || '',
   derive = promisify(scrypt)
 let savedKey = '',
+  savedModel = sql('SELECT v FROM settings WHERE k=?').get('ai_model')?.v || '',
+  savedEndpoint = sql('SELECT v FROM settings WHERE k=?').get('ai_endpoint')?.v || '',
   keyVersion = 0,
   unreadable = false
+const currentModel = (user) => (user?.id === 1 ? savedModel || envModel : '')
+const currentEndpoint = (user) => (user?.id === 1 ? savedEndpoint : '')
 const existing = sql('SELECT sealed FROM router_secret WHERE owner=1').get()
 if (existing) {
   try {
@@ -52,7 +59,18 @@ if (existing) {
   }
 }
 const currentKey = (user) => (user?.id === 1 ? savedKey || envKey : '')
-function routerError(status) {
+function routerError(status, provider = 'openrouter') {
+  if (provider === 'gemini' || provider === 'vertex') {
+    return (
+      {
+        400: 'Ключ Gemini отклонён или регион не поддерживается',
+        401: 'Ключ Gemini отклонён или отозван',
+        403: 'Доступ запрещён настройками Google AI / Vertex AI',
+        404: 'Модель Gemini не найдена',
+        429: 'Лимит Google AI исчерпан. Попробуй позже'
+      }[status] || 'Google AI недоступен'
+    )
+  }
   return (
     {
       401: 'Ключ отклонён или отозван',
@@ -63,45 +81,120 @@ function routerError(status) {
     }[status] || 'OpenRouter недоступен'
   )
 }
-async function configureRouter(body, user) {
-  if (user?.id !== 1) fail('Только для владельца', 403)
-  if (body.action === 'remove') {
-    keyVersion++
-    sql('DELETE FROM router_secret WHERE owner=1').run()
-    unreadable = false
-    savedKey = ''
-    return { configured: !!envKey }
+async function probeKey(candidate, targetProvider, checkModel) {
+  if (targetProvider === 'vertex') {
+    const response = await fetch(
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/' +
+        encodeURIComponent(checkModel) +
+        ':countTokens',
+      {
+        method: 'POST',
+        headers: { 'x-goog-api-key': candidate, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }] }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000)
+      }
+    )
+    const info = await response.json().catch(() => null)
+    return { response, info, valid: response.ok && Number.isInteger(info?.totalTokens) }
   }
-  limit('router-check', 8)
-  const candidate = body.action === 'check' ? currentKey(user) : String(body.key || '').trim()
-  if (!candidate || candidate.length > 512 || !/^sk-or-[\w.-]{12,}$/.test(candidate))
-    fail('Проверь формат ключа OpenRouter')
-  const version = ++keyVersion
-  let response
-  try {
-    response = await fetch('https://openrouter.ai/api/v1/key', {
-      headers: { Authorization: 'Bearer ' + candidate },
+  if (targetProvider === 'gemini') {
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
+      headers: { 'x-goog-api-key': candidate },
       redirect: 'error',
       signal: AbortSignal.timeout(10000)
     })
-  } catch {
-    fail('Не удалось связаться с OpenRouter. Проверь соединение.', 503)
+    const info = await response.json().catch(() => null)
+    return { response, info, valid: response.ok && Array.isArray(info?.models) }
   }
-  if (!response.ok) fail(routerError(response.status))
+  const response = await fetch('https://openrouter.ai/api/v1/key', {
+    headers: { Authorization: 'Bearer ' + candidate },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000)
+  })
   const info = await response.json().catch(() => null)
-  if (!info?.data || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
+  return { response, info, valid: response.ok && !!info?.data }
+}
+async function configureRouter(body, user) {
+  if (user?.id !== 1) fail('Только для владельца', 403)
+  if (body.action === 'model') {
+    const m = String(body.model || '').trim()
+    if (m && !/^[\w.:/-]{2,120}$/.test(m)) fail('Проверь формат названия модели')
+    if (m) sql('INSERT OR REPLACE INTO settings VALUES(?,?)').run('ai_model', m)
+    else sql('DELETE FROM settings WHERE k=?').run('ai_model')
+    savedModel = m
+    return {
+      configured: !!currentKey(user),
+      provider: aiProvider(currentKey(user), currentEndpoint(user)),
+      model: currentModel(user)
+    }
+  }
+  if (body.action === 'remove') {
+    keyVersion++
+    sql('DELETE FROM router_secret WHERE owner=1').run()
+    sql('DELETE FROM settings WHERE k=?').run('ai_endpoint')
+    unreadable = false
+    savedKey = ''
+    savedEndpoint = ''
+    return { configured: !!envKey, provider: aiProvider(envKey), model: currentModel(user) }
+  }
+  limit('router-check', 8)
+  const candidate = body.action === 'check' ? currentKey(user) : String(body.key || '').trim()
+  let provider = aiProvider(candidate, body.action === 'check' ? currentEndpoint(user) : '')
+  if (!provider) fail('Проверь формат ключа (AIza… / AQ.… для Gemini или sk-or-… для OpenRouter)')
+  const checkModel = currentModel(user) || 'gemini-3.5-flash-lite'
+  const version = ++keyVersion
+  let result
+  try {
+    result = await probeKey(candidate, provider, checkModel)
+    if (!result.valid && candidate.startsWith('AQ.') && [400, 401, 403].includes(result.response.status)) {
+      const alt = provider === 'gemini' ? 'vertex' : 'gemini'
+      const retry = await probeKey(candidate, alt, checkModel)
+      if (retry.valid) {
+        result = retry
+        provider = alt
+      }
+    }
+  } catch {
+    fail(
+      provider === 'gemini' || provider === 'vertex'
+        ? 'Не удалось связаться с Google AI. Проверь соединение.'
+        : 'Не удалось связаться с OpenRouter. Проверь соединение.',
+      503
+    )
+  }
+  if (!result.response.ok) {
+    const detail = result.info?.error?.message
+    fail(
+      routerError(result.response.status, provider) +
+        (typeof detail === 'string' && detail.length < 180 ? ' · ' + detail : '')
+    )
+  }
+  if (!result.valid || version !== keyVersion) fail('Проверка отменена. Повтори попытку.')
   if (body.action !== 'check') {
     try {
       const sealed = protectKey(candidate, dir)
       sql('INSERT OR REPLACE INTO router_secret VALUES(1,?)').run(sealed)
+      if (provider === 'vertex' || provider === 'gemini') {
+        sql('INSERT OR REPLACE INTO settings VALUES(?,?)').run('ai_endpoint', provider)
+        savedEndpoint = provider
+      } else {
+        sql('DELETE FROM settings WHERE k=?').run('ai_endpoint')
+        savedEndpoint = ''
+      }
     } catch {
       fail('Не удалось сохранить ключ на сервере. Проверь доступ к хранилищу.', 500)
     }
     savedKey = candidate
     unreadable = false
   }
-  const left = info.data.free_model_daily_requests?.remaining
-  return { configured: true, remaining: Number.isInteger(left) ? left : null }
+  const left = provider === 'openrouter' ? result.info.data.free_model_daily_requests?.remaining : null
+  return {
+    configured: true,
+    provider,
+    model: currentModel(user),
+    remaining: Number.isInteger(left) ? left : null
+  }
 }
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status })
@@ -303,11 +396,14 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
       readme,
       image,
       key,
+      model: currentModel(user),
+      endpoint: currentEndpoint(user),
       routerError,
       active: () => currentKey(user) === key
     })
     diagnostics = result.diagnostics
-    if (result.card)
+    if (result.card) {
+      const aiName = ['gemini', 'vertex'].includes(aiProvider(key)) ? 'Gemini' : 'OpenRouter'
       return {
         ...extra,
         ...result.card,
@@ -323,13 +419,14 @@ async function analyze({ source, ai, shot, shotId, catalogTitle, category }, use
         diagnostics,
         status:
           page?.provider === 'Steam'
-            ? 'Steam · перевод OpenRouter'
+            ? 'Steam · перевод ' + aiName
             : fromAddress
               ? 'По названию из ссылки · проверь модель и описание'
               : diagnostics.length > 1
-                ? 'Описание от OpenRouter со второй попытки'
-                : 'Описание от OpenRouter'
+                ? 'Описание от ' + aiName + ' со второй попытки'
+                : 'Описание от ' + aiName
       }
+    }
     status.push(diagnostics.at(-1)?.issue || 'Разбор отменён')
   }
   const summary = desc.replace(/\s+/g, ' ').trim()
@@ -743,6 +840,8 @@ createServer(async (req, res) => {
         setup: !ownerExists(),
         bot: user?.id === 1 ? bot.state() : undefined,
         ai: !!currentKey(user),
+        aiProvider: aiProvider(currentKey(user), currentEndpoint(user)),
+        aiModel: currentModel(user),
         saved: user?.id === 1 && !!savedKey,
         unreadable: user?.id === 1 && unreadable,
         items: user

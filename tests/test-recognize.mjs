@@ -57,6 +57,53 @@ const textFallback = await recognize({
 assert.equal(textFallback.card.title, 'LocalSend')
 assert(Array.isArray(visionFallbackPayloads[0].messages[1].content))
 assert.equal(typeof visionFallbackPayloads[1].messages[1].content, 'string')
+const geminiCalls = []
+const geminiRes = await recognize({
+  post: 'Утилита LocalSend для локальной передачи файлов без облака.',
+  image: 'data:image/jpeg;base64,abc',
+  key: 'AIzaSyTestKey12345678901234567890',
+  active: () => true,
+  routerError: (n) => 'HTTP ' + n,
+  request: async (url, opts) => {
+    geminiCalls.push({ url, headers: opts.headers, body: JSON.parse(opts.body) })
+    if (geminiCalls.length === 1) return Response.json({ error: { code: 429 } }, { status: 429 })
+    return Response.json({
+      candidates: [
+        {
+          finishReason: 'STOP',
+          content: { parts: [{ text: JSON.stringify(card) }] }
+        }
+      ],
+      usageMetadata: { candidatesTokenCount: 42 }
+    })
+  }
+})
+assert.equal(geminiRes.card.title, 'LocalSend')
+assert.equal(geminiCalls.length, 2)
+assert.match(geminiCalls[0].url, /gemini-3\.5-flash-lite:generateContent$/)
+assert.match(geminiCalls[1].url, /gemini-3\.8-flash:generateContent$/)
+assert.equal(geminiCalls[0].headers['x-goog-api-key'], 'AIzaSyTestKey12345678901234567890')
+assert.equal(geminiCalls[0].body.contents[0].parts[1].inlineData.mimeType, 'image/jpeg')
+const vertexCalls = []
+const vertexRes = await recognize({
+  post: 'Утилита LocalSend для локальной передачи файлов без облака.',
+  key: 'AQ.Ab8RN6TestVertexExpressKey1234567890',
+  endpoint: 'vertex',
+  active: () => true,
+  routerError: (n) => 'HTTP ' + n,
+  request: async (url, opts) => {
+    vertexCalls.push({ url, headers: opts.headers })
+    return Response.json({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(card) }] } }]
+    })
+  }
+})
+assert.equal(vertexRes.card.title, 'LocalSend')
+assert.match(
+  vertexCalls[0].url,
+  /^https:\/\/aiplatform\.googleapis\.com\/v1\/publishers\/google\/models\/gemini-3\.5-flash-lite:generateContent$/
+)
+assert.equal(vertexCalls[0].headers['x-goog-api-key'], 'AQ.Ab8RN6TestVertexExpressKey1234567890')
 console.log('PASS structured cards, empty, malformed, length, nested errors, bounded retries')
 import { safeCover, matchesGame } from '../src/sources/covers.mjs'
 import {

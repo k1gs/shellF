@@ -393,7 +393,7 @@ export function botSession({
       const hits = search ? search(q, 5) : []
       return send(chat, formatHits(hits, 'Ничего не нашлось по запросу «' + q.slice(0, 80) + '».'))
     }
-    if (/sk-or-[\w.-]{12,}|\d{6,}:[\w-]{30,}/.test(text))
+    if (/sk-or-[\w.-]{12,}|AIza[\w-]{20,}|AQ\.[\w.-]{20,}|\d{6,}:[\w-]{30,}/.test(text))
       return send(chat, 'Похоже на ключ. Не пересылай секреты боту.')
     if (m.reply_to_message && text && !m.forward_origin) {
       const d = drafts.get(m.reply_to_message.message_id)

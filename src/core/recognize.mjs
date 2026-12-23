@@ -127,10 +127,151 @@ function decode(content, image) {
     return { issue: 'Неверный JSON' }
   }
 }
-export async function recognize({ post, readme, image, key, routerError, active, request = fetch }) {
+export function aiProvider(key, endpoint = '') {
+  if (typeof key !== 'string') return ''
+  const k = key.trim()
+  if (/^AQ\.[\w.-]{20,512}$/.test(k)) return endpoint === 'vertex' ? 'vertex' : 'gemini'
+  if (/^AIza[\w-]{20,256}$/.test(k)) return 'gemini'
+  if (/^sk-or-[\w.-]{12,512}$/.test(k)) return 'openrouter'
+  return ''
+}
+const geminiSchema = {
+  type: 'OBJECT',
+  required: ['title', 'category', 'desc', 'tags', 'price'],
+  properties: {
+    title: { type: 'STRING' },
+    category: { type: 'STRING', enum: categories },
+    desc: { type: 'STRING' },
+    price: { type: 'STRING' },
+    tags: { type: 'ARRAY', items: { type: 'STRING' } }
+  }
+}
+async function recognizeGemini({
+  prompt,
+  post,
+  readme,
+  image,
+  key,
+  model: customModel,
+  provider,
+  routerError,
+  active,
+  request
+}) {
+  const models = customModel ? [customModel, customModel] : ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+  const endpointBase =
+    provider === 'vertex'
+      ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/'
+      : 'https://generativelanguage.googleapis.com/v1beta/models/'
+  const system = instruction
+  let systemText = system
+  const hasText = post.trim().length >= 30 || Boolean(readme)
+  const diagnostics = []
+  let fallback
+  let dropImage = false
+  for (let i = 0; i < 2 && active(); i++) {
+    const model = models[i] || models[0]
+    const useImage = Boolean(image) && !dropImage
+    const parts = [{ text: prompt }]
+    if (useImage && image.startsWith('data:image/jpeg;base64,')) {
+      parts.push({ inlineData: { mimeType: 'image/jpeg', data: image.slice(23) } })
+    }
+    const row = { attempt: i + 1, model }
+    diagnostics.push(row)
+    const start = Date.now()
+    try {
+      const payload = {
+        systemInstruction: { parts: [{ text: systemText }] },
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: i ? 3000 : 2048,
+          responseMimeType: 'application/json',
+          ...(i ? {} : { responseSchema: geminiSchema })
+        }
+      }
+      const res = await request(endpointBase + model + ':generateContent', {
+        method: 'POST',
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: AbortSignal.timeout(useImage ? 45000 : 20000)
+      })
+      row.http = res.status
+      const data = await res.json().catch(() => null)
+      const err = data?.error
+      const code = res.ok ? Number(err?.code) || 502 : res.status
+      if (!res.ok || err) {
+        row.issue = code === 400 ? 'Модель отклонила запрос' : routerError(code, 'gemini')
+        if (useImage && hasText && [404, 408, 500, 502, 503, 504].includes(code)) dropImage = true
+        if (![400, 404, 408, 429, 500, 502, 503, 504].includes(code)) break
+        continue
+      }
+      const candidate = data?.candidates?.[0]
+      const rawFinish = candidate?.finishReason
+      if (rawFinish === 'STOP') row.finish = 'stop'
+      else if (rawFinish === 'MAX_TOKENS') row.finish = 'length'
+      else if (['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST'].includes(rawFinish))
+        row.finish = 'content_filter'
+      const used = data?.usageMetadata
+      if (Number.isInteger(used?.candidatesTokenCount)) row.tokens = used.candidatesTokenCount
+      if (Number.isInteger(used?.thoughtsTokenCount)) row.reasoning = used.thoughtsTokenCount
+      if (row.finish === 'content_filter') {
+        row.issue = 'Ответ заблокирован моделью'
+        break
+      }
+      const text = (candidate?.content?.parts || []).map((p) => p.text || '').join('')
+      const result = decode(text, useImage)
+      if (
+        result.card &&
+        foreign.test(result.card.title + result.card.desc + (result.card.tags || []).join(''))
+      ) {
+        fallback = cleanCard(result.card) || fallback
+        row.issue = 'Посторонние символы в ответе'
+        systemText +=
+          ' Перепиши ответ на русском, используй только кириллицу и латиницу для текста и названий.'
+        continue
+      }
+      if (result.card) return { card: result.card, diagnostics }
+      row.issue = row.finish === 'length' ? 'Исчерпан лимит токенов' : result.issue
+    } catch (e) {
+      row.issue = e.name === 'TimeoutError' ? 'Тайм-аут модели' : 'Нет связи с Google AI Studio'
+    } finally {
+      row.ms = Date.now() - start
+    }
+  }
+  return fallback ? { card: fallback, diagnostics } : { diagnostics }
+}
+export async function recognize({
+  post,
+  readme,
+  image,
+  key,
+  model = '',
+  endpoint = '',
+  routerError,
+  active,
+  request = fetch
+}) {
   const prompt = ['Составь карточку.', post.slice(0, 5000), readme && 'README\n' + readme]
     .filter(Boolean)
     .join('\n')
+  const selectedModel = typeof model === 'string' ? model.trim() : ''
+  const provider = aiProvider(key, endpoint)
+  if (provider === 'gemini' || provider === 'vertex') {
+    return recognizeGemini({
+      prompt,
+      post,
+      readme,
+      image,
+      key,
+      model: selectedModel,
+      provider,
+      routerError,
+      active,
+      request
+    })
+  }
   const system = { role: 'system', content: instruction }
   const hasText = post.trim().length >= 30 || Boolean(readme)
   const diagnostics = []
@@ -155,7 +296,7 @@ export async function recognize({ post, readme, image, key, routerError, active,
     const start = Date.now()
     try {
       const payload = {
-        model: 'openrouter/free',
+        model: selectedModel || 'openrouter/free',
         messages: attemptMessages,
         max_tokens: i ? 3000 : 2048,
         reasoning: { effort: 'none' },
