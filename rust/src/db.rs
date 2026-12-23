@@ -16,7 +16,6 @@ pub struct User {
 #[derive(Debug, Clone)]
 pub struct UserRecord {
     pub id: i64,
-    pub name: String,
     pub salt: String,
     pub hash: Vec<u8>,
 }
@@ -47,6 +46,7 @@ impl Db {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS router_secret(owner INTEGER PRIMARY KEY, sealed BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS shots(item INTEGER PRIMARY KEY, jpeg BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,salt TEXT,hash BLOB);
              CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER);
@@ -90,14 +90,13 @@ impl Db {
     pub fn user_by_name(&self, name: &str) -> Result<Option<UserRecord>, rusqlite::Error> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id,name,salt,hash FROM users WHERE name=?1",
+            "SELECT id,salt,hash FROM users WHERE name=?1",
             params![name],
             |r| {
                 Ok(UserRecord {
                     id: r.get(0)?,
-                    name: r.get(1)?,
-                    salt: r.get(2)?,
-                    hash: r.get(3)?,
+                    salt: r.get(1)?,
+                    hash: r.get(2)?,
                 })
             },
         )
@@ -349,6 +348,27 @@ impl Db {
     pub fn delete_router_secret(&self) -> Result<(), rusqlite::Error> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM router_secret WHERE owner=1", [])?;
+        Ok(())
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT v FROM settings WHERE k=?1", params![key], |r| r.get(0))
+            .optional()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO settings VALUES(?1,?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_setting(&self, key: &str) -> Result<(), rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM settings WHERE k=?1", params![key])?;
         Ok(())
     }
 }

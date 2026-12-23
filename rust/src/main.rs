@@ -18,7 +18,9 @@ use bot::BotManager;
 use chrono::Utc;
 use core::classify::{classify, tags_of};
 use core::enrich::{enrich, steam_listing};
-use core::recognize::{recognize, router_error};
+use core::recognize::{
+    ai_provider, gemini_api_base, openrouter_api_base, recognize, router_error, vertex_api_base,
+};
 use core::search::search_items;
 use db::{Db, User};
 use rand::RngCore;
@@ -50,8 +52,11 @@ struct AppState {
     secure_cookie: bool,
     preview: bool,
     saved_key: Mutex<String>,
+    saved_model: Mutex<String>,
+    saved_endpoint: Mutex<String>,
     key_version: Mutex<u64>,
     env_key: String,
+    env_model: String,
     unreadable: Mutex<bool>,
     last_origin: Mutex<String>,
     public_url_env: String,
@@ -89,6 +94,24 @@ fn current_key(state: &AppState, user: Option<&User>) -> String {
             return saved;
         }
         return state.env_key.clone();
+    }
+    String::new()
+}
+
+fn current_model(state: &AppState, user: Option<&User>) -> String {
+    if user.is_some_and(|u| u.id == 1) {
+        let saved = state.saved_model.lock().unwrap().clone();
+        if !saved.is_empty() {
+            return saved;
+        }
+        return state.env_model.clone();
+    }
+    String::new()
+}
+
+fn current_endpoint(state: &AppState, user: Option<&User>) -> String {
+    if user.is_some_and(|u| u.id == 1) {
+        return state.saved_endpoint.lock().unwrap().clone();
     }
     String::new()
 }
@@ -290,17 +313,119 @@ async fn fetch_github_readme(client: &reqwest::Client, repo: &str) -> Result<Str
     Ok(String::from_utf8_lossy(&buf).chars().take(12_000).collect())
 }
 
+struct ProbeResult {
+    status: u16,
+    ok: bool,
+    info: Option<Value>,
+    valid: bool,
+}
+
+async fn probe_key(
+    client: &reqwest::Client,
+    candidate: &str,
+    target_provider: &str,
+    check_model: &str,
+) -> Result<ProbeResult, reqwest::Error> {
+    let resp = if target_provider == "vertex" {
+        let encoded: String = url::form_urlencoded::byte_serialize(check_model.as_bytes()).collect();
+        let url = format!("{}/models/{encoded}:countTokens", vertex_api_base());
+        client
+            .post(&url)
+            .header("x-goog-api-key", candidate)
+            .header("Content-Type", "application/json")
+            .json(&json!({ "contents": [{ "role": "user", "parts": [{ "text": "ping" }] }] }))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await?
+    } else if target_provider == "gemini" {
+        let url = format!("{}/models?pageSize=1", gemini_api_base());
+        client
+            .get(&url)
+            .header("x-goog-api-key", candidate)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await?
+    } else {
+        let url = format!("{}/key", openrouter_api_base());
+        client
+            .get(&url)
+            .header("Authorization", format!("Bearer {candidate}"))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await?
+    };
+    let status = resp.status().as_u16();
+    let ok = resp.status().is_success();
+    let info: Option<Value> = resp.json().await.ok();
+    let valid = if !ok {
+        false
+    } else if target_provider == "vertex" {
+        info.as_ref()
+            .and_then(|v| v.get("totalTokens"))
+            .and_then(Value::as_i64)
+            .is_some()
+    } else if target_provider == "gemini" {
+        info.as_ref()
+            .and_then(|v| v.get("models"))
+            .and_then(Value::as_array)
+            .is_some()
+    } else {
+        info.as_ref().and_then(|v| v.get("data")).is_some()
+    };
+    Ok(ProbeResult {
+        status,
+        ok,
+        info,
+        valid,
+    })
+}
+
 async fn configure_router(state: &AppState, body: &Value, user: Option<&User>) -> Result<Value, ApiError> {
     if !user.is_some_and(|u| u.id == 1) {
         return Err(ApiError::with(StatusCode::FORBIDDEN, "Только для владельца"));
     }
     let action = body.get("action").and_then(Value::as_str).unwrap_or("");
+    if action == "model" {
+        let m = body
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !m.is_empty()
+            && (!(2..=120).contains(&m.len())
+                || !m
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'/' | b'-')))
+        {
+            return Err(ApiError::bad("Проверь формат названия модели"));
+        }
+        if !m.is_empty() {
+            let _ = state.db.set_setting("ai_model", &m);
+        } else {
+            let _ = state.db.delete_setting("ai_model");
+        }
+        *state.saved_model.lock().unwrap() = m;
+        let ck = current_key(state, user);
+        let ce = current_endpoint(state, user);
+        return Ok(json!({
+            "configured": !ck.is_empty(),
+            "provider": ai_provider(&ck, &ce),
+            "model": current_model(state, user),
+        }));
+    }
     if action == "remove" {
         *state.key_version.lock().unwrap() += 1;
         let _ = state.db.delete_router_secret();
+        let _ = state.db.delete_setting("ai_endpoint");
         *state.unreadable.lock().unwrap() = false;
         state.saved_key.lock().unwrap().clear();
-        return Ok(json!({ "configured": !state.env_key.is_empty() }));
+        state.saved_endpoint.lock().unwrap().clear();
+        return Ok(json!({
+            "configured": !state.env_key.is_empty(),
+            "provider": ai_provider(&state.env_key, ""),
+            "model": current_model(state, user),
+        }));
     }
     if !state.limiter.check("router-check", 8, now_ms()) {
         return Err(ApiError::with(
@@ -317,39 +442,70 @@ async fn configure_router(state: &AppState, body: &Value, user: Option<&User>) -
             .trim()
             .to_string()
     };
-    static KEY_RE: OnceLock<Regex> = OnceLock::new();
-    if candidate.is_empty()
-        || candidate.len() > 512
-        || !KEY_RE
-            .get_or_init(|| Regex::new(r"^sk-or-[\w.-]{12,}$").unwrap())
-            .is_match(&candidate)
-    {
-        return Err(ApiError::bad("Проверь формат ключа OpenRouter"));
+    let check_ep = if action == "check" {
+        current_endpoint(state, user)
+    } else {
+        String::new()
+    };
+    let mut provider = ai_provider(&candidate, &check_ep);
+    if provider.is_empty() {
+        return Err(ApiError::bad(
+            "Проверь формат ключа (AIza… / AQ.… для Gemini или sk-or-… для OpenRouter)",
+        ));
     }
+    let cur_model = current_model(state, user);
+    let check_model = if cur_model.is_empty() {
+        "gemini-3.5-flash-lite".to_string()
+    } else {
+        cur_model.clone()
+    };
     let ver = {
         let mut v = state.key_version.lock().unwrap();
         *v += 1;
         *v
     };
-    let resp = state
-        .http
-        .get("https://openrouter.ai/api/v1/key")
-        .header("Authorization", format!("Bearer {candidate}"))
-        .timeout(Duration::from_secs(10))
-        .send()
+    let net_err = |p: &str| {
+        ApiError::with(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if p == "gemini" || p == "vertex" {
+                "Не удалось связаться с Google AI. Проверь соединение."
+            } else {
+                "Не удалось связаться с OpenRouter. Проверь соединение."
+            },
+        )
+    };
+    let mut result = probe_key(&state.http, &candidate, provider, &check_model)
         .await
-        .map_err(|_| {
-            ApiError::with(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Не удалось связаться с OpenRouter. Проверь соединение.",
-            )
-        })?;
-    if !resp.status().is_success() {
-        return Err(ApiError::bad(router_error(resp.status().as_u16())));
+        .map_err(|_| net_err(provider))?;
+    if !result.valid
+        && candidate.starts_with("AQ.")
+        && matches!(result.status, 400 | 401 | 403)
+    {
+        let alt = if provider == "gemini" { "vertex" } else { "gemini" };
+        let retry = probe_key(&state.http, &candidate, alt, &check_model)
+            .await
+            .map_err(|_| net_err(alt))?;
+        if retry.valid {
+            result = retry;
+            provider = alt;
+        }
     }
-    let info: Option<Value> = resp.json().await.ok();
+    if !result.ok {
+        let base_msg = router_error(result.status, provider);
+        let detail = result
+            .info
+            .as_ref()
+            .and_then(|v| v.pointer("/error/message"))
+            .and_then(Value::as_str)
+            .filter(|s| s.chars().count() < 180);
+        let msg = match detail {
+            Some(d) => format!("{base_msg} · {d}"),
+            None => base_msg.to_string(),
+        };
+        return Err(ApiError::bad(msg));
+    }
     let cur_ver = *state.key_version.lock().unwrap();
-    if info.as_ref().and_then(|v| v.get("data")).is_none() || ver != cur_ver {
+    if !result.valid || ver != cur_ver {
         return Err(ApiError::bad("Проверка отменена. Повтори попытку."));
     }
     if action != "check" {
@@ -365,14 +521,31 @@ async fn configure_router(state: &AppState, body: &Value, user: Option<&User>) -
                 "Не удалось сохранить ключ на сервере. Проверь доступ к хранилищу.",
             )
         })?;
+        if provider == "vertex" || provider == "gemini" {
+            let _ = state.db.set_setting("ai_endpoint", provider);
+            *state.saved_endpoint.lock().unwrap() = provider.to_string();
+        } else {
+            let _ = state.db.delete_setting("ai_endpoint");
+            state.saved_endpoint.lock().unwrap().clear();
+        }
         *state.saved_key.lock().unwrap() = candidate;
         *state.unreadable.lock().unwrap() = false;
     }
-    let left = info
-        .as_ref()
-        .and_then(|v| v.pointer("/data/free_model_daily_requests/remaining"))
-        .and_then(Value::as_i64);
-    Ok(json!({ "configured": true, "remaining": left }))
+    let left = if provider == "openrouter" {
+        result
+            .info
+            .as_ref()
+            .and_then(|v| v.pointer("/data/free_model_daily_requests/remaining"))
+            .and_then(Value::as_i64)
+    } else {
+        None
+    };
+    Ok(json!({
+        "configured": true,
+        "provider": provider,
+        "model": current_model(state, user),
+        "remaining": left,
+    }))
 }
 
 async fn analyze_card(state: &AppState, body: &Value, user: Option<&User>) -> Result<Value, ApiError> {
@@ -659,8 +832,26 @@ async fn analyze_card(state: &AppState, body: &Value, user: Option<&User>) -> Re
         } else {
             post.clone()
         };
-        let res = recognize(&state.http, &prompt_post, &readme, &image, &key).await;
+        let model = current_model(state, user);
+        let endpoint = current_endpoint(state, user);
+        let key_check = key.clone();
+        let res = recognize(
+            &state.http,
+            &prompt_post,
+            &readme,
+            &image,
+            &key,
+            &model,
+            &endpoint,
+            || current_key(state, user) == key_check,
+        )
+        .await;
         if let Some(card) = res.card {
+            let ai_name = if matches!(ai_provider(&key, &endpoint), "gemini" | "vertex") {
+                "Gemini"
+            } else {
+                "OpenRouter"
+            };
             let mut out = Map::new();
             for (k, v) in extra {
                 out.insert(k, v);
@@ -689,16 +880,16 @@ async fn analyze_card(state: &AppState, body: &Value, user: Option<&User>) -> Re
             }
             out.insert("url".into(), Value::String(url));
             let st = if is_steam {
-                "Steam · перевод OpenRouter"
+                format!("Steam · перевод {ai_name}")
             } else if from_address {
-                "По названию из ссылки · проверь модель и описание"
+                "По названию из ссылки · проверь модель и описание".to_string()
             } else if res.diagnostics.len() > 1 {
-                "Описание от OpenRouter со второй попытки"
+                format!("Описание от {ai_name} со второй попытки")
             } else {
-                "Описание от OpenRouter"
+                format!("Описание от {ai_name}")
             };
             out.insert("diagnostics".into(), Value::Array(res.diagnostics));
-            out.insert("status".into(), Value::String(st.into()));
+            out.insert("status".into(), Value::String(st));
             return Ok(Value::Object(out));
         }
         let last_issue = res
@@ -927,9 +1118,13 @@ async fn handle_post(
                     .collect(),
                 None => Vec::new(),
             };
+            let cur_key = current_key(state, user);
+            let cur_ep = current_endpoint(state, user);
             let mut payload = json!({
                 "setup": setup,
                 "ai": ai,
+                "aiProvider": ai_provider(&cur_key, &cur_ep),
+                "aiModel": current_model(state, user),
                 "saved": is_owner && saved,
                 "unreadable": unreadable,
                 "items": items,
@@ -1146,7 +1341,18 @@ async fn main() {
         .unwrap_or(4173);
     let preview = std::env::var("PREVIEW").as_deref() == Ok("1");
     let secure_cookie = std::env::var("SECURE_COOKIE").as_deref() == Ok("1");
-    let env_key = std::env::var("OPENROUTER_API_KEY")
+    let env_key = std::env::var("GEMINI_API_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::env::var("OPENROUTER_API_KEY")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_default();
+    let env_model = std::env::var("AI_MODEL")
         .unwrap_or_default()
         .trim()
         .to_string();
@@ -1157,6 +1363,8 @@ async fn main() {
         .to_string();
 
     let db = Db::open(&data_dir).expect("Failed to open SQLite database");
+    let saved_model = db.get_setting("ai_model").ok().flatten().unwrap_or_default();
+    let saved_endpoint = db.get_setting("ai_endpoint").ok().flatten().unwrap_or_default();
     let mut saved_key = String::new();
     let mut unreadable = false;
     if let Ok(Some(sealed)) = db.get_router_secret() {
@@ -1185,8 +1393,11 @@ async fn main() {
         secure_cookie,
         preview,
         saved_key: Mutex::new(saved_key),
+        saved_model: Mutex::new(saved_model),
+        saved_endpoint: Mutex::new(saved_endpoint),
         key_version: Mutex::new(0),
         env_key,
+        env_model,
         unreadable: Mutex::new(unreadable),
         last_origin: Mutex::new(public_url_env.clone()),
         public_url_env,

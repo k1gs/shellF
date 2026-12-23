@@ -875,6 +875,17 @@ impl BotManager {
             })).await;
             return;
         }
+        static SECRET_RE: OnceLock<Regex> = OnceLock::new();
+        if SECRET_RE
+            .get_or_init(|| Regex::new(r"(?-u)(?:sk-or-[\w.-]{12,}|AIza[\w-]{20,}|AQ\.[\w.-]{20,}|\d{6,}:[\w-]{30,})").unwrap())
+            .is_match(&text)
+        {
+            let _ = tg_call(&self.client, token, "sendMessage", json!({
+                "chat_id": chat,
+                "text": "Похоже на ключ. Не пересылай секреты боту."
+            })).await;
+            return;
+        }
 
         // Reply to draft
         if let Some(reply_id) = m.pointer("/reply_to_message/message_id").and_then(Value::as_i64) {

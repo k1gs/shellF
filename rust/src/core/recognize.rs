@@ -17,7 +17,49 @@ const CATEGORIES: &[&str] = &[
     "Полезное",
 ];
 
-pub fn router_error(status: u16) -> &'static str {
+pub fn ai_provider(key: &str, endpoint: &str) -> &'static str {
+    let k = key.trim();
+    if let Some(rest) = k.strip_prefix("AQ.") {
+        if (20..=512).contains(&rest.len())
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        {
+            return if endpoint == "vertex" { "vertex" } else { "gemini" };
+        }
+    }
+    if let Some(rest) = k.strip_prefix("AIza") {
+        if (20..=256).contains(&rest.len())
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return "gemini";
+        }
+    }
+    if let Some(rest) = k.strip_prefix("sk-or-") {
+        if (12..=512).contains(&rest.len())
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        {
+            return "openrouter";
+        }
+    }
+    ""
+}
+
+pub fn router_error(status: u16, provider: &str) -> &'static str {
+    if provider == "gemini" || provider == "vertex" {
+        return match status {
+            400 => "Ключ Gemini отклонён или регион не поддерживается",
+            401 => "Ключ Gemini отклонён или отозван",
+            403 => "Доступ запрещён настройками Google AI / Vertex AI",
+            404 => "Модель Gemini не найдена",
+            429 => "Лимит Google AI исчерпан. Попробуй позже",
+            _ => "Google AI недоступен",
+        };
+    }
     match status {
         401 => "Ключ отклонён или отозван",
         402 => "OpenRouter отклонил запрос по балансу",
@@ -26,6 +68,44 @@ pub fn router_error(status: u16) -> &'static str {
         429 => "Лимит OpenRouter исчерпан. Попробуй позже",
         _ => "OpenRouter недоступен",
     }
+}
+
+pub fn openrouter_api_base() -> String {
+    std::env::var("OPENROUTER_API_BASE")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "https://openrouter.ai/api/v1".into())
+}
+
+pub fn gemini_api_base() -> String {
+    std::env::var("GEMINI_API_BASE")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".into())
+}
+
+pub fn vertex_api_base() -> String {
+    std::env::var("VERTEX_API_BASE")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "https://aiplatform.googleapis.com/v1/publishers/google".into())
+}
+
+fn gemini_schema() -> Value {
+    json!({
+        "type": "OBJECT",
+        "required": ["title", "category", "desc", "tags", "price"],
+        "properties": {
+            "title": { "type": "STRING" },
+            "category": { "type": "STRING", "enum": CATEGORIES },
+            "desc": { "type": "STRING" },
+            "price": { "type": "STRING" },
+            "tags": { "type": "ARRAY", "items": { "type": "STRING" } }
+        }
+    })
 }
 
 fn instruction() -> String {
@@ -242,12 +322,233 @@ pub struct RecognizeOutput {
     pub diagnostics: Vec<Value>,
 }
 
+async fn recognize_gemini(
+    client: &reqwest::Client,
+    prompt: &str,
+    post: &str,
+    readme: &str,
+    image: &str,
+    key: &str,
+    custom_model: &str,
+    provider: &str,
+    active: impl Fn() -> bool,
+) -> RecognizeOutput {
+    let models = if !custom_model.is_empty() {
+        [custom_model, custom_model]
+    } else {
+        ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    };
+    let endpoint_base = if provider == "vertex" {
+        format!("{}/models/", vertex_api_base())
+    } else {
+        format!("{}/models/", gemini_api_base())
+    };
+    let mut system_text = instruction();
+    let has_text = post.trim().chars().count() >= 30 || !readme.is_empty();
+    let mut diagnostics = Vec::new();
+    let mut fallback: Option<Value> = None;
+    let mut drop_image = false;
+
+    for i in 0..2 {
+        if !active() {
+            break;
+        }
+        let model = models[i];
+        let use_image = !image.is_empty() && !drop_image;
+        let mut parts = vec![json!({ "text": prompt })];
+        if use_image {
+            if let Some(b64) = image.strip_prefix("data:image/jpeg;base64,") {
+                parts.push(json!({
+                    "inlineData": {
+                        "mimeType": "image/jpeg",
+                        "data": b64
+                    }
+                }));
+            }
+        }
+        let mut row = json!({ "attempt": i + 1, "model": model });
+        let start = Instant::now();
+        let timeout = Duration::from_secs(if use_image { 45 } else { 20 });
+
+        let mut gen_cfg = json!({
+            "temperature": 0.1,
+            "maxOutputTokens": if i == 1 { 3000 } else { 2048 },
+            "responseMimeType": "application/json"
+        });
+        if i == 0 {
+            gen_cfg["responseSchema"] = gemini_schema();
+        }
+        let payload = json!({
+            "systemInstruction": { "parts": [{ "text": system_text }] },
+            "contents": [{ "role": "user", "parts": parts }],
+            "generationConfig": gen_cfg
+        });
+
+        let url = format!("{endpoint_base}{model}:generateContent");
+        let resp = client
+            .post(&url)
+            .header("x-goog-api-key", key)
+            .header("Content-Type", "application/json")
+            .timeout(timeout)
+            .json(&payload)
+            .send()
+            .await;
+
+        match resp {
+            Err(e) => {
+                row["issue"] = Value::String(
+                    if e.is_timeout() {
+                        "Тайм-аут модели"
+                    } else {
+                        "Нет связи с Google AI Studio"
+                    }
+                    .into(),
+                );
+                row["ms"] = json!(start.elapsed().as_millis() as u64);
+                diagnostics.push(row);
+            }
+            Ok(res) => {
+                let status = res.status().as_u16();
+                row["http"] = json!(status);
+                let data: Option<Value> = res.json().await.ok();
+                let err = data.as_ref().and_then(|d| d.get("error"));
+                let ok_http = (200..300).contains(&status);
+                if !ok_http || err.is_some() {
+                    let code = if ok_http {
+                        err.and_then(|e| e.get("code"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(502) as u16
+                    } else {
+                        status
+                    };
+                    row["issue"] = Value::String(
+                        if code == 400 {
+                            "Модель отклонила запрос"
+                        } else {
+                            router_error(code, "gemini")
+                        }
+                        .into(),
+                    );
+                    row["ms"] = json!(start.elapsed().as_millis() as u64);
+                    diagnostics.push(row);
+                    if use_image && has_text && matches!(code, 404 | 408 | 500 | 502 | 503 | 504) {
+                        drop_image = true;
+                    }
+                    if !matches!(code, 400 | 404 | 408 | 429 | 500 | 502 | 503 | 504) {
+                        break;
+                    }
+                    continue;
+                }
+
+                let candidate = data.as_ref().and_then(|d| d.pointer("/candidates/0"));
+                let raw_finish = candidate
+                    .and_then(|c| c.get("finishReason"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let mapped_finish = match raw_finish {
+                    "STOP" => Some("stop"),
+                    "MAX_TOKENS" => Some("length"),
+                    "SAFETY" | "RECITATION" | "PROHIBITED_CONTENT" | "BLOCKLIST" => {
+                        Some("content_filter")
+                    }
+                    _ => None,
+                };
+                if let Some(f) = mapped_finish {
+                    row["finish"] = Value::String(f.into());
+                }
+                if let Some(tok) = data
+                    .as_ref()
+                    .and_then(|d| d.pointer("/usageMetadata/candidatesTokenCount"))
+                    .and_then(Value::as_u64)
+                {
+                    row["tokens"] = json!(tok);
+                }
+                if let Some(rtok) = data
+                    .as_ref()
+                    .and_then(|d| d.pointer("/usageMetadata/thoughtsTokenCount"))
+                    .and_then(Value::as_u64)
+                {
+                    row["reasoning"] = json!(rtok);
+                }
+                if mapped_finish == Some("content_filter") {
+                    row["issue"] = Value::String("Ответ заблокирован моделью".into());
+                    row["ms"] = json!(start.elapsed().as_millis() as u64);
+                    diagnostics.push(row);
+                    break;
+                }
+
+                let text: String = candidate
+                    .and_then(|c| c.pointer("/content/parts"))
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|p| p.get("text").and_then(Value::as_str))
+                            .collect::<String>()
+                    })
+                    .unwrap_or_default();
+                let content_val = Value::String(text);
+                match decode(Some(&content_val), use_image) {
+                    Ok(card) => {
+                        let combined_txt = format!(
+                            "{}{}{}",
+                            card.get("title").and_then(Value::as_str).unwrap_or(""),
+                            card.get("desc").and_then(Value::as_str).unwrap_or(""),
+                            card.get("tags")
+                                .and_then(Value::as_array)
+                                .map(|a| a.iter().filter_map(Value::as_str).collect::<String>())
+                                .unwrap_or_default()
+                        );
+                        if foreign_re().is_match(&combined_txt) {
+                            if let Some(cleaned) = clean_card(&card) {
+                                fallback = Some(cleaned);
+                            }
+                            row["issue"] = Value::String("Посторонние символы в ответе".into());
+                            row["ms"] = json!(start.elapsed().as_millis() as u64);
+                            diagnostics.push(row);
+                            system_text.push_str(
+                                " Перепиши ответ на русском, используй только кириллицу и латиницу для текста и названий.",
+                            );
+                            continue;
+                        }
+                        row["ms"] = json!(start.elapsed().as_millis() as u64);
+                        diagnostics.push(row);
+                        return RecognizeOutput {
+                            card: Some(card),
+                            diagnostics,
+                        };
+                    }
+                    Err(issue) => {
+                        row["issue"] = Value::String(
+                            if mapped_finish == Some("length") {
+                                "Исчерпан лимит токенов"
+                            } else {
+                                issue
+                            }
+                            .into(),
+                        );
+                        row["ms"] = json!(start.elapsed().as_millis() as u64);
+                        diagnostics.push(row);
+                    }
+                }
+            }
+        }
+    }
+
+    RecognizeOutput {
+        card: fallback,
+        diagnostics,
+    }
+}
+
 pub async fn recognize(
     client: &reqwest::Client,
     post: &str,
     readme: &str,
     image: &str,
     key: &str,
+    model: &str,
+    endpoint: &str,
+    active: impl Fn() -> bool,
 ) -> RecognizeOutput {
     let mut prompt_parts = vec!["Составь карточку.".to_string()];
     let p: String = post.chars().take(5000).collect();
@@ -258,13 +559,39 @@ pub async fn recognize(
         prompt_parts.push(format!("README\n{readme}"));
     }
     let prompt = prompt_parts.join("\n");
+    let selected_model = model.trim();
+    let provider = ai_provider(key, endpoint);
+    if provider == "gemini" || provider == "vertex" {
+        return recognize_gemini(
+            client,
+            &prompt,
+            post,
+            readme,
+            image,
+            key,
+            selected_model,
+            provider,
+            active,
+        )
+        .await;
+    }
+
     let mut sys_content = instruction();
     let has_text = post.trim().chars().count() >= 30 || !readme.is_empty();
     let mut diagnostics = Vec::new();
     let mut fallback: Option<Value> = None;
     let mut drop_image = false;
+    let or_model = if selected_model.is_empty() {
+        "openrouter/free"
+    } else {
+        selected_model
+    };
+    let chat_url = format!("{}/chat/completions", openrouter_api_base());
 
     for i in 0..2 {
+        if !active() {
+            break;
+        }
         let use_image = !image.is_empty() && !drop_image;
         let user_content = if use_image {
             json!([
@@ -275,7 +602,7 @@ pub async fn recognize(
             Value::String(prompt.clone())
         };
         let mut payload = json!({
-            "model": "openrouter/free",
+            "model": or_model,
             "messages": [
                 { "role": "system", "content": sys_content },
                 { "role": "user", "content": user_content }
@@ -294,7 +621,7 @@ pub async fn recognize(
         let timeout = Duration::from_secs(if use_image { 45 } else { 20 });
 
         let resp = client
-            .post("https://openrouter.ai/api/v1/chat/completions")
+            .post(&chat_url)
             .header("Authorization", format!("Bearer {key}"))
             .timeout(timeout)
             .json(&payload)
@@ -336,7 +663,7 @@ pub async fn recognize(
                         if code == 400 {
                             "Модель отклонила параметры"
                         } else {
-                            router_error(code)
+                            router_error(code, "openrouter")
                         }
                         .into(),
                     );
@@ -454,5 +781,22 @@ mod tests {
             let c = decode(Some(&v), true).unwrap();
             assert!(c.get("price").is_none(), "price should be rejected: {bad_price}");
         }
+    }
+
+    #[test]
+    fn ai_provider_and_error_messages() {
+        let or_key = format!("sk-or-v1-{}", "a".repeat(32));
+        let gem_key = format!("AIzaSy{}", "b".repeat(33));
+        let aq_key = format!("AQ.{}", "c".repeat(40));
+
+        assert_eq!(ai_provider(&or_key, ""), "openrouter");
+        assert_eq!(ai_provider(&gem_key, ""), "gemini");
+        assert_eq!(ai_provider(&aq_key, ""), "gemini");
+        assert_eq!(ai_provider(&aq_key, "vertex"), "vertex");
+        assert_eq!(ai_provider("invalid-key", ""), "");
+
+        assert!(router_error(401, "gemini").contains("Gemini"));
+        assert!(router_error(403, "vertex").contains("Vertex"));
+        assert!(router_error(429, "openrouter").contains("OpenRouter"));
     }
 }
