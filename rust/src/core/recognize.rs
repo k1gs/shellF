@@ -421,14 +421,19 @@ async fn recognize_gemini(
                     } else {
                         status
                     };
-                    row["issue"] = Value::String(
-                        if code == 400 {
-                            "Модель отклонила запрос"
-                        } else {
-                            router_error(code, "gemini")
-                        }
-                        .into(),
-                    );
+                    let base_issue = if code == 400 {
+                        "Модель отклонила запрос"
+                    } else {
+                        router_error(code, "gemini")
+                    };
+                    let detail = err
+                        .and_then(|e| e.get("message"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty() && s.chars().count() < 180);
+                    row["issue"] = Value::String(match detail {
+                        Some(d) => format!("{base_issue} · {d}"),
+                        None => base_issue.to_string(),
+                    });
                     row["ms"] = json!(start.elapsed().as_millis() as u64);
                     diagnostics.push(row);
                     if use_image && has_text && matches!(code, 404 | 408 | 500 | 502 | 503 | 504) {
