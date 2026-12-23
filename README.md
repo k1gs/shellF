@@ -1,19 +1,25 @@
 <div align="center">
 
-<img src="public/favicon.svg" alt="shellF" width="72" height="72" />
+<img src="public/favicon.svg" alt="shellF" width="76" height="76" />
 
 # › shellF_
 
 **Личная self-hosted библиотека для фильмов, аниме, игр, книг, музыки, товаров, софта и полезных находок**
 
+**Русский** · [English](README.en.md)
+
 [![Tests](https://github.com/k1gs/shellF/actions/workflows/test.yml/badge.svg)](https://github.com/k1gs/shellF/actions/workflows/test.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22.14%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![SQLite](https://img.shields.io/badge/Storage-node%3Asqlite-003B57?logo=sqlite&logoColor=white)](https://nodejs.org/api/sqlite.html)
 [![PWA](https://img.shields.io/badge/PWA-Web%20Share%20Target-10b981)](public/app.webmanifest)
+[![AI](https://img.shields.io/badge/AI-Gemini%20%7C%20Vertex%20%7C%20OpenRouter-4285F4)](src/core/recognize.mjs)
+[![Telegram Bot](https://img.shields.io/badge/Telegram-Inline%20Bot-26A5E4?logo=telegram&logoColor=white)](src/bot.mjs)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](compose.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[Возможности](#-возможности) · [Быстрый старт](#-быстрый-старт) · [Docker](#-запуск-в-docker-compose) · [Telegram-бот](#-подробные-настройки) · [Разработка](#-разработка-и-проверка)
+`#self-hosted` · `#personal-library` · `#pwa` · `#sqlite` · `#telegram-bot` · `#gemini` · `#openrouter` · `#ocr` · `#docker`
+
+[Возможности](#-возможности) · [Интерфейс](#-интерфейс) · [Быстрый старт](#-быстрый-старт) · [Docker](#-запуск-в-docker-compose) · [Настройки](#-подробные-настройки) · [Разработка](#-разработка-и-проверка)
 
 <br />
 
@@ -28,12 +34,14 @@
 - **10 коллекций, 5 статусов и теги:** *Фильмы и сериалы, Аниме, Манга, Игры, Музыка, Книги, Товары, Софт, Полезное, Ссылки*. Статусы **«В планах»**, **«В процессе»**, **«Готово»**, **«Входящие»** и **«На хранении»** (для шпаргалок и руководств), быстрая смена статуса из просмотра, фильтры, сортировка (включая по цене) и переключатель **«Сетка / Список»**.
 - **Умный разбор находок:** вставь ссылку, текст поста или скриншот (`Ctrl+V`, перетаскивание или Android «Поделиться»). Поддерживаются публичные посты Telegram, GitHub (с чтением README и OpenGraph-превью), Steam, Кинопоиск (через Wikidata/Википедию), Shikimori, Ozon и произвольные HTML-страницы.
 - **Кроппер скриншотов в редакторе:** интерактивная обрезка с автоподгоном фото товара для вертикальных мобильных скриншотов (Ozon / Wildberries и др.) и пресетами `1:1`, `3:4`, `4:3` — без сброса распознанных полей.
-- **Опциональный ИИ (OpenRouter):** при подключённом ключе (`openrouter/free`) составляет краткое описание на русском, распознаёт скриншоты, фиксирует цену товара на момент снимка (`price` с валютой) и автоматически переключается на текстовый разбор, если бесплатная vision-модель временно недоступна.
+- **Опциональный ИИ (Gemini, Vertex AI, OpenRouter):** подключай ключ Google AI Studio (`AIza…`), Vertex AI Express Mode (`AQ.…`, с автоопределением эндпоинта) или OpenRouter (`sk-or-…`), выбирай свою модель прямо в настройках. ИИ составляет краткое описание на русском, распознаёт скриншоты, фиксирует цену товара на момент снимка (`price` с валютой) и автоматически переключается на текстовый разбор при сбое vision-модели.
 - **Локальный OCR и поиск без ИИ:** прямо в браузере через `tesseract.js` (русский и английский) и сравнение с недавно сохранёнными постерами. Единый многословный поиск с учётом падежей и `#тегов`.
 - **Автоподбор обложек:** GitHub social preview, Steam, Shikimori, Apple Music, Open Library, Википедия, Brave Images и JB Hi-Fi — без ключа ИИ и со строгой проверкой совпадения.
 - **Личный Telegram-бот:** пересылай посты, альбомы, ссылки и фото в личный чат — бот соберёт черновик, даст сменить коллекцию кнопкой или поправить поля ответом, покажет полку через `/shelf` и `/recent`, а в **любом чате** найдёт и отправит карточку через `@имя_бота запрос`.
 - **Временные ссылки (`/s/...`):** делись карточками с сайта или прямо из Telegram-бота по 7-дневным ссылкам с красивым OpenGraph-превью — личная заметка и приватные ссылки Telegram никогда не раскрываются.
 - **Приватность и минимализм:** первый пользователь становится владельцем, остальные — только по одноразовым приглашениям на 24 часа. Чистый Node.js 22 (`node:http` + `node:sqlite`), строгий CSP, защита от SSRF, автосброс кэша статики (`?v=<hash>`) и шифрование ключей (`DPAPI` на Windows, `AES-256-GCM` на Linux).
+
+> **Экспериментальная ветка [`rust`](https://github.com/k1gs/shellF/tree/rust):** параллельно развивается порт бэкенда на Rust (~6 МБ бинарник, < 10 МБ RAM в простое) с полной совместимостью по SQLite и API.
 
 ---
 
@@ -109,7 +117,9 @@ docker compose ps
 | `PUBLIC_URL` | авто по запросу | Внешний HTTPS-адрес сайта для временных ссылок `/s/...` из Telegram-бота |
 | `SECURE_COOKIE` | `0` | `1` — включает флаг `Secure` у cookie (обязательно для HTTPS) |
 | `SHELLF_MASTER_FILE` | `<DATA_DIR>/.shellf-master` | Отдельный файл с 32-байтным мастер-ключом на Linux |
-| `OPENROUTER_API_KEY` | — | Резервный ключ OpenRouter (если не сохранён в настройках) |
+| `GEMINI_API_KEY` | — | Резервный ключ Google AI Studio (`AIza…`) или Vertex AI (`AQ.…`) |
+| `OPENROUTER_API_KEY` | — | Резервный ключ OpenRouter (`sk-or-…`), если не задан `GEMINI_API_KEY` и не сохранён в настройках |
+| `AI_MODEL` | авто по провайдеру | Кастомная модель ИИ (если не задана в веб-настройках) |
 | `PREVIEW` | `0` | `1` — локальный режим разработки (горячее чтение статики и превью без аккаунта) |
 | `SHELLF_HOST` / `SHELLF_PORT` | `127.0.0.1` / `4190` | Адрес и порт публикации в `compose.yaml` |
 | `SHELLF_DATA` | том `shellf-data` | Хостовый путь или имя тома для `/data` в `compose.yaml` |
@@ -119,12 +129,15 @@ docker compose ps
 ## 📖 Подробные настройки
 
 <details>
-<summary><b>🤖 Подключение OpenRouter (ИИ-разбор)</b></summary>
+<summary><b>🤖 Подключение ИИ (Google Gemini, Vertex AI, OpenRouter)</b></summary>
 
-1. Войди под владельцем через `localhost` или HTTPS и открой **Настройки → OpenRouter**.
-2. Вставь ключ и нажми **«Проверить и сохранить»** — ключ проверяется через `GET /api/v1/key` и сохраняется в SQLite в зашифрованном виде.
-3. На Windows используется `DPAPI` (привязан к текущему пользователю ОС), на Linux — `AES-256-GCM` с мастер-ключом. При переносе базы между ОС введи ключ заново.
-4. Используется только `openrouter/free`. Личная заметка карточки в запросы к модели не передаётся.
+1. Войди под владельцем через `localhost` или HTTPS и открой **Настройки → ИИ**.
+2. Вставь ключ любого поддерживаемого провайдера и нажми **«Проверить и сохранить»**:
+   - **Google AI Studio:** ключ вида `AIza…` (по умолчанию `gemini-3.5-flash-lite` с фоллбэком на `gemini-3.8-flash`).
+   - **Vertex AI Express Mode:** ключ вида `AQ.…` — сервер сам определит подходящий эндпоинт (AI Studio или Vertex AI).
+   - **OpenRouter:** ключ вида `sk-or-…` (по умолчанию `openrouter/free`).
+3. При желании задай конкретную модель в поле выбора модели — она сохраняется в SQLite (`settings`).
+4. Ключ хранится в SQLite в зашифрованном виде (`DPAPI` на Windows, `AES-256-GCM` с мастер-ключом на Linux). Личная заметка карточки в запросы к модели никогда не передаётся.
 
 </details>
 
@@ -176,10 +189,10 @@ docker compose ps
 ├── src/
 │   ├── server.mjs          # HTTP-сервер, SQLite, сессии, CSP, /s/<token> и маршруты API
 │   ├── bot.mjs             # Личный Telegram-бот (long polling, черновики, /shelf и inline)
-│   ├── core/               # Классификация, обогащение, OpenRouter и шифрование ключей
+│   ├── core/               # Классификация, обогащение, Gemini/Vertex/OpenRouter и шифрование ключей
 │   └── sources/            # Адаптеры каталогов (Steam, Shikimori, Wikidata, Telegram, Brave, Ozon)
 ├── public/                 # Статика PWA, стили (2 темы), шрифты, Service Worker и JS-модули
-├── tests/                  # Серверные тесты, заглушка OpenRouter и мобильный E2E (Playwright)
+├── tests/                  # Серверные тесты, заглушка ИИ и мобильный E2E (Playwright)
 ├── scripts/                # Вспомогательные скрипты (обновление демо-обложек)
 ├── docs/                   # Скриншоты интерфейса для README
 ├── .github/workflows/      # GitHub Actions CI (npm test на Node 22)
