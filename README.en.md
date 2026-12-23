@@ -15,7 +15,7 @@
 [![AI](https://img.shields.io/badge/AI-Gemini%20%7C%20Vertex%20%7C%20OpenRouter-4285F4)](src/core/recognize.mjs)
 [![Telegram Bot](https://img.shields.io/badge/Telegram-Inline%20Bot-26A5E4?logo=telegram&logoColor=white)](src/bot.mjs)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](compose.yaml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 `#self-hosted` · `#personal-library` · `#pwa` · `#sqlite` · `#telegram-bot` · `#gemini` · `#openrouter` · `#ocr` · `#docker`
 
@@ -220,4 +220,4 @@ For `test:pwa`, override the browser via `PLAYWRIGHT_CHANNEL` (e.g. `chrome`) or
 
 ## 📄 License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`).
