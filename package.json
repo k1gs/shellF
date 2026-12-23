@@ -1,6 +1,7 @@
 {
   "name": "shellf",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=22.14.0"
   },

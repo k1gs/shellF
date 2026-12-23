@@ -15,7 +15,7 @@
 [![AI](https://img.shields.io/badge/AI-Gemini%20%7C%20Vertex%20%7C%20OpenRouter-4285F4)](src/core/recognize.mjs)
 [![Telegram Bot](https://img.shields.io/badge/Telegram-Inline%20Bot-26A5E4?logo=telegram&logoColor=white)](src/bot.mjs)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](compose.yaml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 
 [Возможности](#-возможности) · [Интерфейс](#-интерфейс) · [Быстрый старт](#-быстрый-старт) · [Docker](#-запуск-в-docker-compose) · [Настройки](#-подробные-настройки) · [Разработка](#-разработка-и-проверка)
@@ -219,4 +219,4 @@ npm run format
 
 ## 📄 Лицензия
 
-Распространяется под лицензией [MIT](LICENSE).
+Распространяется под лицензией [MIT + NO CLAUDE (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`).
