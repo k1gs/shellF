@@ -17,7 +17,6 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](compose.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`#self-hosted` · `#personal-library` · `#pwa` · `#sqlite` · `#telegram-bot` · `#gemini` · `#openrouter` · `#ocr` · `#docker`
 
 [Возможности](#-возможности) · [Интерфейс](#-интерфейс) · [Быстрый старт](#-быстрый-старт) · [Docker](#-запуск-в-docker-compose) · [Настройки](#-подробные-настройки) · [Разработка](#-разработка-и-проверка)
 
